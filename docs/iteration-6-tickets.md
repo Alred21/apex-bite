@@ -1,6 +1,6 @@
 # Iteration 6 tickets
 
-Status: published and verified on GitHub: [specification #50](https://github.com/Alred21/apex-bite/issues/50) and eleven native sub-issues, #51–#61.
+Status: **all 11 child slices (`#51`–`#61`) implemented and verified on `feat/iteration-6`** (parent [specification #50](https://github.com/Alred21/apex-bite/issues/50) open pending PR merge). See [`iteration-6-implementation-report.md`](iteration-6-implementation-report.md).
 
 The local [specification](iteration-6-spec.md) synthesizes the approved design tree from the Iteration 6 grilling rounds and [ADR-0006](adr/0006-glb-pbr-real-kinematics-pipeline.md). The specification and every child ticket carry the `ready-for-agent` label, native parent/sub-issue links, and all fifteen native GitHub `blocked_by` relationships. Parent #50 remains open.
 

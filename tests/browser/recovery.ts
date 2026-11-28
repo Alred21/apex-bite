@@ -35,12 +35,14 @@ session.reset();
 session.cycleGhostMode(); session.cycleGhostMode();
 let replayIndex = 0;
 const reset = () => { controls.release(); session.reset(); replayIndex = 0; };
+let hudRef: ReturnType<typeof createHudView> | undefined;
 const controls = bindDriverControls((shortcut) => {
   if (shortcut === 'reset') reset();
   if (shortcut === 'camera') session.toggleCamera();
   if (shortcut === 'line') session.toggleRacingLine();
   if (shortcut === 'ghost') session.cycleGhostMode();
   if (shortcut === 'mode') { controls.release(); session.setPracticeMode(session.getSnapshot().mode === 'Time Trial' ? 'Corner Drill' : 'Time Trial'); }
+  if (shortcut === 'hud') hudRef?.toggleMinimalMode();
 }, () => { session.releaseDriverInputs(); });
 const audio = createKartAudio();
 window.addEventListener('pagehide', () => audio.dispose());
@@ -62,6 +64,7 @@ const hud = createHudView(document.querySelector<HTMLElement>('#hud-root')!, {
   onExportData: () => session.exportTrainingDataJson(),
   onImportData: (json) => { session.importTrainingDataJson(json); },
 });
+hudRef = hud;
 const renderer = createCircuitRenderer(document.querySelector<HTMLCanvasElement>('#viewport')!, session.getSnapshot(), assets);
 function render() {
   const snapshot = session.getSnapshot();

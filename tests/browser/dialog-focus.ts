@@ -4,12 +4,16 @@ import { bindDriverControls } from '../../src/ui/driver-controls';
 
 // Actual native dialogs, HUD and driver event adapter; no replacement collaborators.
 const session = createSimulationSession({ referenceReplay: true });
-const controls = bindDriverControls(() => {}, () => { session.releaseDriverInputs(); });
+let hudRef: ReturnType<typeof createHudView> | undefined;
+const controls = bindDriverControls((shortcut) => {
+  if (shortcut === 'hud') hudRef?.toggleMinimalMode();
+}, () => { session.releaseDriverInputs(); });
 const hud = createHudView(document.querySelector<HTMLElement>('#hud')!, {
   onSetKeyboardAssistance: (settings) => hud.update(session.setKeyboardAssistance(settings)),
   onExportData: () => session.exportTrainingDataJson(),
   onReset: () => hud.update(session.reset()),
 });
+hudRef = hud;
 hud.update(session.getSnapshot());
 const output = document.querySelector<HTMLElement>('#result')!;
 const click = (selector: string) => {

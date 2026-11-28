@@ -104,6 +104,8 @@ body,
 #hud-root {
   position: fixed;
   inset: 0;
+  z-index: 1;
+  isolation: isolate;
   pointer-events: none;
   display: grid;
   grid-template-rows: auto 1fr auto;

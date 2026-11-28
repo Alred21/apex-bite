@@ -7,7 +7,7 @@ At runtime, the application makes **zero** external network requests (no CDNs, r
 
 ## Runtime Libraries
 
-- **Three.js** (`three`, `three/addons/loaders/GLTFLoader.js`, `three/addons/utils/BufferGeometryUtils.js`)
+- **Three.js** (`three`, `three/addons/loaders/GLTFLoader.js`, `three/addons/utils/BufferGeometryUtils.js`, `three/addons/postprocessing/{EffectComposer,RenderPass,UnrealBloomPass,OutputPass}.js`)
   - **License**: MIT License ([`three.txt`](./three.txt))
   - **Copyright**: Copyright © 2010–2025 three.js authors
 
@@ -27,6 +27,8 @@ At runtime, the application makes **zero** external network requests (no CDNs, r
   - `kart-carbon-albedo.png`, `kart-carbon-normal.png`, `kart-carbon-roughness.png` — 2×2 twill carbon fiber weave maps
   - `tire-albedo.png`, `tire-normal.png`, `tire-roughness.png` — Molded indoor slick tire tread & sidewall lettering maps
   - `metal-alloy-roughness.png` — Brushed/turned CNC billet alloy roughness map
+  - `suit-fabric-albedo.png`, `suit-fabric-normal.png`, `suit-fabric-roughness.png` — Quilted Nomex racing suit weave maps
+  - `helmet-livery-albedo.png` — Pearl-white, crimson, gold & carbon helmet livery map
   - **Author**: Apex Bite project (original deterministic procedural Blender-generated 1024×1024 textures)
   - **License**: Project original asset (all rights reserved to repository terms)
 - **Venue Concrete & Protex HDPE Barrier PBR Maps** (`public/textures/`, generated via `tools/build-venue-textures.py` in Blender 5.2):

@@ -558,10 +558,19 @@ export function computeArenaLayout(circuit: CircuitData): ArenaLayout {
   };
 }
 
+export function createStartLightsScratch(): StartLightsVisualState {
+  return {
+    mode: 'Green',
+    pods: Array.from({ length: 5 }, () => ({ colorHex: 0, emissiveHex: 0, intensity: 0 })),
+  };
+}
+
 /**
- * Maps Time Trial status & clean-lap state to the 5-pod gantry start-light tree.
+ * Populates a reusable {@link StartLightsVisualState} scratch struct in-place
+ * with zero per-frame heap allocations.
  */
-export function deriveStartLightsState(
+export function deriveStartLightsStateInto(
+  out: StartLightsVisualState,
   snapshot: SessionSnapshot,
   dirtyCueActive: boolean,
 ): StartLightsVisualState {
@@ -570,48 +579,60 @@ export function deriveStartLightsState(
 
   if (status === 'Flying Start') {
     const pulse = 0.65 + 0.35 * Math.sin(t * 5.0);
+    out.mode = 'Prep';
     // Amber outer / red inner prep pods while rolling through Flying Start
-    const pods: StartLightPodSpec[] = [0, 1, 2, 3, 4].map((idx) => {
+    for (let idx = 0; idx < out.pods.length; idx++) {
+      const pod = out.pods[idx];
       const isAmber = idx === 0 || idx === 4;
-      return isAmber
-        ? { colorHex: 0xd97706, emissiveHex: 0xf59e0b, intensity: 1.4 * pulse }
-        : { colorHex: 0xb91c1c, emissiveHex: 0xef4444, intensity: 1.8 * pulse };
-    });
-    return { mode: 'Prep', pods };
+      pod.colorHex = isAmber ? 0xd97706 : 0xb91c1c;
+      pod.emissiveHex = isAmber ? 0xf59e0b : 0xef4444;
+      pod.intensity = (isAmber ? 1.4 : 1.8) * pulse;
+    }
+    return out;
   }
 
   if (dirtyCueActive) {
     const flash = Math.sin(t * 12.0) > 0 ? 2.4 : 0.45;
-    return {
-      mode: 'DirtyAmber',
-      pods: Array.from({ length: 5 }, () => ({
-        colorHex: 0xd97706,
-        emissiveHex: 0xf59e0b,
-        intensity: flash,
-      })),
-    };
+    out.mode = 'DirtyAmber';
+    for (let idx = 0; idx < out.pods.length; idx++) {
+      const pod = out.pods[idx];
+      pod.colorHex = 0xd97706;
+      pod.emissiveHex = 0xf59e0b;
+      pod.intensity = flash;
+    }
+    return out;
   }
 
   if (status === 'Finished') {
-    return {
-      mode: 'Finished',
-      pods: Array.from({ length: 5 }, () => ({
-        colorHex: 0xcbd5e1,
-        emissiveHex: 0xe2e8f0,
-        intensity: 1.1,
-      })),
-    };
+    out.mode = 'Finished';
+    for (let idx = 0; idx < out.pods.length; idx++) {
+      const pod = out.pods[idx];
+      pod.colorHex = 0xcbd5e1;
+      pod.emissiveHex = 0xe2e8f0;
+      pod.intensity = 1.1;
+    }
+    return out;
   }
 
   // Active Driving: crisp motorsport green
-  return {
-    mode: 'Green',
-    pods: Array.from({ length: 5 }, () => ({
-      colorHex: 0x16a34a,
-      emissiveHex: 0x22c55e,
-      intensity: 2.2,
-    })),
-  };
+  out.mode = 'Green';
+  for (let idx = 0; idx < out.pods.length; idx++) {
+    const pod = out.pods[idx];
+    pod.colorHex = 0x16a34a;
+    pod.emissiveHex = 0x22c55e;
+    pod.intensity = 2.2;
+  }
+  return out;
+}
+
+/**
+ * Maps Time Trial status & clean-lap state to the 5-pod gantry start-light tree.
+ */
+export function deriveStartLightsState(
+  snapshot: SessionSnapshot,
+  dirtyCueActive: boolean,
+): StartLightsVisualState {
+  return deriveStartLightsStateInto(createStartLightsScratch(), snapshot, dirtyCueActive);
 }
 
 /**
@@ -632,15 +653,30 @@ function formatSecondsOrDash(seconds: number | null): string {
   return seconds.toFixed(2);
 }
 
+export function createScoreboardScratch(): ScoreboardDisplayData {
+  return {
+    statusLabel: '',
+    lapLine: '',
+    currentTime: '',
+    lastTime: '',
+    pbTime: '',
+    refTime: '',
+    isClean: true,
+  };
+}
+
 /**
- * Formats Time Trial and Lap telemetry for the overhead digital timing scoreboard.
- * Outputs deterministic strings so canvas redraws only occur when text values change.
+ * Formats Time Trial and Lap telemetry into a reusable {@link ScoreboardDisplayData}
+ * scratch struct with zero per-frame object allocations.
  */
-export function formatScoreboardData(snapshot: SessionSnapshot): ScoreboardDisplayData {
+export function formatScoreboardDataInto(
+  out: ScoreboardDisplayData,
+  snapshot: SessionSnapshot,
+): ScoreboardDisplayData {
   const { lap, timeTrial, racingLine } = snapshot;
   const lapText = String(Math.max(1, lap.lapNumber)).padStart(2, '0');
   const limitText = timeTrial.lapLimit === null ? 'INF' : String(timeTrial.lapLimit).padStart(2, '0');
-  const statusLabel =
+  out.statusLabel =
     timeTrial.status === 'Flying Start'
       ? 'FLYING START'
       : timeTrial.status === 'Finished'
@@ -648,16 +684,21 @@ export function formatScoreboardData(snapshot: SessionSnapshot): ScoreboardDispl
         : lap.isClean
           ? 'GREEN · CLEAN'
           : 'CAUTION · DIRTY';
+  out.lapLine = `LAP ${lapText}/${limitText}`;
+  out.currentTime = formatSecondsOrDash(lap.currentLapSeconds);
+  out.lastTime = formatSecondsOrDash(lap.lastLapSeconds);
+  out.pbTime = formatSecondsOrDash(lap.personalBestSeconds);
+  out.refTime = formatSecondsOrDash(racingLine.benchmarkLapSeconds);
+  out.isClean = lap.isClean;
+  return out;
+}
 
-  return {
-    statusLabel,
-    lapLine: `LAP ${lapText}/${limitText}`,
-    currentTime: formatSecondsOrDash(lap.currentLapSeconds),
-    lastTime: formatSecondsOrDash(lap.lastLapSeconds),
-    pbTime: formatSecondsOrDash(lap.personalBestSeconds),
-    refTime: formatSecondsOrDash(racingLine.benchmarkLapSeconds),
-    isClean: lap.isClean,
-  };
+/**
+ * Formats Time Trial and Lap telemetry for the overhead digital timing scoreboard.
+ * Outputs deterministic strings so canvas redraws only occur when text values change.
+ */
+export function formatScoreboardData(snapshot: SessionSnapshot): ScoreboardDisplayData {
+  return formatScoreboardDataInto(createScoreboardScratch(), snapshot);
 }
 
 /**

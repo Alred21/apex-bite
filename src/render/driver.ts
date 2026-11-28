@@ -3,9 +3,11 @@ import type { SessionSnapshot } from '../simulation/types';
 import {
   computeDriverHeadYawRad,
   computeDriverTorsoLeanRad,
+  createDriverArmPoseScratch,
+  createDriverLegPoseScratch,
   OTL_RIG_CONFIG,
-  solveDriverArmPose,
-  solveDriverLegPose,
+  solveDriverArmPoseInto,
+  solveDriverLegPoseInto,
 } from './kinematics';
 
 export interface GltfDriverNodes {
@@ -73,6 +75,10 @@ export function attachGltfDriver(nodes: GltfDriverNodes): { update(snapshot: Ses
   let lastLatAccel = Number.NaN;
   let lastBrake = Number.NaN;
   let lastThrottle = Number.NaN;
+  const armLScratch = createDriverArmPoseScratch();
+  const armRScratch = createDriverArmPoseScratch();
+  const legLScratch = createDriverLegPoseScratch();
+  const legRScratch = createDriverLegPoseScratch();
 
   return {
     update(snapshot: SessionSnapshot) {
@@ -92,8 +98,8 @@ export function attachGltfDriver(nodes: GltfDriverNodes): { update(snapshot: Ses
       }
 
       if (lastWheel !== kart.steeringWheelAngleRad || lastLatAccel !== kart.lateralAccelMps2) {
-        const armL = solveDriverArmPose(-1, kart.steeringWheelAngleRad, torsoLeanRad);
-        const armR = solveDriverArmPose(1, kart.steeringWheelAngleRad, torsoLeanRad);
+        const armL = solveDriverArmPoseInto(-1, kart.steeringWheelAngleRad, torsoLeanRad, armLScratch);
+        const armR = solveDriverArmPoseInto(1, kart.steeringWheelAngleRad, torsoLeanRad, armRScratch);
         orientLimbSegment(nodes.upperArmL, armL.shoulder, armL.elbow, armL.pole);
         orientLimbSegment(nodes.forearmL, armL.elbow, armL.wrist, armL.pole);
         orientLimbSegment(nodes.upperArmR, armR.shoulder, armR.elbow, armR.pole);
@@ -106,8 +112,8 @@ export function attachGltfDriver(nodes: GltfDriverNodes): { update(snapshot: Ses
         lastThrottle !== kart.throttleInput ||
         lastLatAccel !== kart.lateralAccelMps2
       ) {
-        const legL = solveDriverLegPose(-1, kart.brakeInput, torsoLeanRad);
-        const legR = solveDriverLegPose(1, kart.throttleInput, torsoLeanRad);
+        const legL = solveDriverLegPoseInto(-1, kart.brakeInput, torsoLeanRad, legLScratch);
+        const legR = solveDriverLegPoseInto(1, kart.throttleInput, torsoLeanRad, legRScratch);
         orientLimbSegment(nodes.thighL, legL.hip, legL.knee, legL.pole);
         orientLimbSegment(nodes.shinL, legL.knee, legL.ankle, legL.pole);
         if (nodes.bootL) {

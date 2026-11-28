@@ -25,7 +25,9 @@ const session=createSimulationSession({referenceReplay:true});const reference=se
 const click=(id,fn)=>document.getElementById(id).addEventListener('click',fn);
 click('detail',()=>{view='detail';frontDetail=false;if(session.getSnapshot().camera.mode!=='Chase Cam')session.toggleCamera()});click('front',()=>{view='detail';frontDetail=true;if(session.getSnapshot().camera.mode!=='Chase Cam')session.toggleCamera()});
 click('replay',()=>{session.reset();replayIndex=0;replaying=true;playing=true});
-function showDriver(visible){driverVisible=visible;rig.root.traverse(object=>{if(['Seated helmeted driver','Left hand grip','Right hand grip'].includes(object.name))object.visible=visible})}
+const isLegacyDriverNode=(name)=>['Seated helmeted driver','Left hand grip','Right hand grip'].includes(name);
+const isDriverNode=(name)=>name.startsWith('Driver_')||isLegacyDriverNode(name);
+function showDriver(visible){driverVisible=visible;rig.root.traverse(object=>{if(isDriverNode(object.name))object.visible=visible})}
 click('driver',()=>showDriver(!driverVisible));click('chase',()=>{view='session';if(session.getSnapshot().camera.mode!=='Chase Cam')session.toggleCamera()});
 click('helmet',()=>{view='session';if(session.getSnapshot().camera.mode!=='Helmet Cam')session.toggleCamera()});
 click('drive',()=>{replaying=false;playing=true;throttle=1;brake=0});click('left',()=>{replaying=false;steer=-1;playing=true});click('right',()=>{replaying=false;steer=1;playing=true});click('center',()=>{replaying=false;steer=0});
@@ -38,7 +40,9 @@ function frame(now){const dt=Math.min(.1,(now-last)/1000);last=now;if(playing){a
  state.textContent=`${view==='detail'?'Detail':snapshot.camera.mode} · ${playing?'running':'paused'} · tick ${snapshot.tick} · ${k.speedKph.toFixed(1)} km/h · front steer ${(k.steerAngleRad*180/Math.PI).toFixed(1)}° · wheel ${(k.steeringWheelAngleRad*180/Math.PI).toFixed(1)}°`;
  budget.textContent=`Kart + floor: ${renderer.info.render.calls} draw calls · ${renderer.info.render.triangles.toLocaleString()} triangles · ${renderer.info.memory.textures} textures · ${innerWidth}×${innerHeight} @ ${renderer.getPixelRatio()} DPR`;
  requestAnimationFrame(frame)}requestAnimationFrame(frame);
-let driverModelTriangles=0;rig.root.traverse(object=>{if(['Seated helmeted driver','Left hand grip','Right hand grip'].includes(object.name))object.traverse(part=>{if(part instanceof THREE.Mesh)driverModelTriangles+=(part.geometry.index?.count??part.geometry.getAttribute('position').count)/3})});
+let driverModelTriangles=0;
+const countDriverMesh=(part)=>{if(part instanceof THREE.Mesh)driverModelTriangles+=(part.geometry.index?.count??part.geometry.getAttribute('position').count)/3};
+rig.root.traverse(object=>{if(object instanceof THREE.Mesh&&object.name.startsWith('Driver_'))countDriverMesh(object);else if(isLegacyDriverNode(object.name))object.traverse(countDriverMesh)});
 // QA-only browser seam. Inputs and camera still use the real public Session.
 window.presentationReview={
   view(next){view=next==='detail'?'detail':'session';const mode=next==='detail'?'Chase Cam':next;if(session.getSnapshot().camera.mode!==mode)session.toggleCamera()},

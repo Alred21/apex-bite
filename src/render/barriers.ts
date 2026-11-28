@@ -439,7 +439,7 @@ function buildSideLoop(
     }
   }
 
-  // Prevent concave-rail inversion on ultra-tight curves (such as Turn 3 R = 0.247 m):
+  // Prevent concave-rail inversion on ultra-tight Turns (such as Turn 3 R = 0.247 m):
   // If consecutive outer or inner offset points reverse along the segment tangent, blend to midpoint.
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < mCount; i++) {

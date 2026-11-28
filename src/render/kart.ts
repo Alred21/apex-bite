@@ -6,9 +6,11 @@ import { cloneAssetSceneWithUniqueMaterials, type RendererAssets } from './asset
 import { createContactAoTexture } from './environment';
 import {
   ackermannSteeringAngles,
+  createSteeringFourBarScratch,
   LOWER_STEERING_COLUMN_AXIS_BACK,
   OTL_RIG_CONFIG,
   solveSteeringFourBar,
+  solveSteeringFourBarInto,
   UPPER_STEERING_COLUMN_AXIS_BACK,
 } from './kinematics';
 
@@ -243,13 +245,11 @@ function upgradeGltfMaterials(
   isGhost: boolean,
 ): {
   brakeLedMat: THREE.MeshStandardMaterial | null;
-  suitMat: THREE.Material;
   tireMeshes: THREE.Mesh[];
   bumperMeshes: THREE.Mesh[];
 } {
   const upgraded = new Map<THREE.Material, THREE.Material>();
   let brakeLedMat: THREE.MeshStandardMaterial | null = null;
-  let suitMat: THREE.Material | null = null;
   const tireMeshes: THREE.Mesh[] = [];
   const bumperMeshes: THREE.Mesh[] = [];
 
@@ -369,9 +369,6 @@ function upgradeGltfMaterials(
           resolved.emissiveIntensity = isGhost ? 0.15 : 0.22;
           brakeLedMat = resolved;
         }
-        if (mName === 'Driver_Suit_Navy') {
-          suitMat = resolved;
-        }
       }
       newMat = resolved;
       upgraded.set(oldMat, newMat);
@@ -382,7 +379,6 @@ function upgradeGltfMaterials(
 
   return {
     brakeLedMat,
-    suitMat: suitMat ?? new THREE.MeshStandardMaterial({ color: 0x22303c, roughness: 0.86 }),
     tireMeshes,
     bumperMeshes,
   };
@@ -445,13 +441,16 @@ function createGltfKartRig(assets: RendererAssets, isGhost: boolean): KartRig {
   });
 
   let lastElapsed: number | undefined;
-  let lastPosition: { x: number; z: number } | undefined;
+  let hasLastPos = false;
+  let lastPosX = 0;
+  let lastPosZ = 0;
   let lastSpeed = 0;
   let wheelAngle = 0;
 
   const tmpDir = new THREE.Vector3();
   const tmpClevis = new THREE.Vector3();
   const tmpPedalQuat = new THREE.Quaternion();
+  const fourBarScratch = createSteeringFourBarScratch();
   const wheels = [wheelFL, wheelFR, wheelRL, wheelRR].filter(
     (w): w is THREE.Object3D => w !== undefined,
   );
@@ -472,7 +471,7 @@ function createGltfKartRig(assets: RendererAssets, isGhost: boolean): KartRig {
     );
 
     // Exact rigid 4-bar linkage to tilted caster/KPI kingpin knuckles (ZERO tie-rod scale.z)
-    const fourBar = solveSteeringFourBar(kart.steeringWheelAngleRad);
+    const fourBar = solveSteeringFourBarInto(kart.steeringWheelAngleRad, fourBarScratch);
     knuckleL?.quaternion.copy(fourBar.left.knuckleQuat);
     knuckleR?.quaternion.copy(fourBar.right.knuckleQuat);
     orientLinkBetween(tieRodL, fourBar.left.tieRodStart, fourBar.left.tieRodEnd, tmpDir);
@@ -492,8 +491,8 @@ function createGltfKartRig(assets: RendererAssets, isGhost: boolean): KartRig {
 
     // Wheel & rear powertrain spin
     const dt = lastElapsed === undefined ? 0 : elapsedSeconds - lastElapsed;
-    const distance = lastPosition
-      ? Math.hypot(kart.position.x - lastPosition.x, kart.position.z - lastPosition.z)
+    const distance = hasLastPos
+      ? Math.hypot(kart.position.x - lastPosX, kart.position.z - lastPosZ)
       : 0;
     if (dt > 0 && dt <= 0.25 && distance < Math.max(0.3, dt * 15)) {
       wheelAngle =
@@ -538,7 +537,9 @@ function createGltfKartRig(assets: RendererAssets, isGhost: boolean): KartRig {
 
     lastElapsed = elapsedSeconds;
     lastSpeed = kart.speedMps;
-    lastPosition = { ...kart.position };
+    hasLastPos = true;
+    lastPosX = kart.position.x;
+    lastPosZ = kart.position.z;
   }
 
   return { root, update };
@@ -673,6 +674,7 @@ function createFallbackKartRig(isGhost: boolean): KartRig {
     });
   }
   const tmpDir = new THREE.Vector3();
+  const fourBarScratch = createSteeringFourBarScratch();
   let lastElapsed: number | undefined;
   let lastSpeed = 0;
   let wheelAngle = 0;
@@ -682,7 +684,7 @@ function createFallbackKartRig(isGhost: boolean): KartRig {
     root.position.set(kart.position.x, 0, kart.position.z);
     root.rotation.y = -kart.headingRad;
 
-    const fourBar = solveSteeringFourBar(kart.steeringWheelAngleRad);
+    const fourBar = solveSteeringFourBarInto(kart.steeringWheelAngleRad, fourBarScratch);
     knuckleL.quaternion.copy(fourBar.left.knuckleQuat);
     knuckleR.quaternion.copy(fourBar.right.knuckleQuat);
     orientLinkBetween(tieRodL, fourBar.left.tieRodStart, fourBar.left.tieRodEnd, tmpDir);

@@ -9,7 +9,7 @@ Run via official Blender CLI:
 Outputs:
   - assets/otl-superleggero.blend
   - public/models/otl-superleggero.glb
-  - public/models/otl-superleggero-preview.png
+  - docs/iteration-6-review/otl-superleggero-preview.png
   - public/textures/kart-livery-albedo.png
   - public/textures/kart-carbon-albedo.png
   - public/textures/kart-carbon-normal.png
@@ -31,7 +31,7 @@ from mathutils import Vector, Matrix, Euler
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BLEND_OUT = os.path.join(ROOT_DIR, "assets", "otl-superleggero.blend")
 GLB_OUT = os.path.join(ROOT_DIR, "public", "models", "otl-superleggero.glb")
-PREVIEW_OUT = os.path.join(ROOT_DIR, "public", "models", "otl-superleggero-preview.png")
+PREVIEW_OUT = os.path.join(ROOT_DIR, "docs", "iteration-6-review", "otl-superleggero-preview.png")
 TEX_DIR = os.path.join(ROOT_DIR, "public", "textures")
 
 # Shared wheel & steering geometry constants matching src/simulation/kart-parameters.ts

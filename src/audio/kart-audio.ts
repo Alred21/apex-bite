@@ -40,7 +40,9 @@ export function createKartAudio(): KartAudio {
   let lastTick: number | null = null;
   let lastContactCount: number | null = null;
   let lastSpeed = 0;
-  let previousPosition: { x: number; z: number } | null = null;
+  let hasPreviousPos = false;
+  let previousPosX = 0;
+  let previousPosZ = 0;
   let previousMode: string | null = null;
   let graph: ReturnType<typeof buildGraph> | null = null;
 
@@ -258,8 +260,8 @@ export function createKartAudio(): KartAudio {
     const kart = snapshot.kart;
     const speedMps = Math.abs(kart.speedMps);
     const freshTick = lastTick !== null && snapshot.tick > lastTick;
-    const teleported = previousPosition !== null &&
-      Math.hypot(kart.position.x - previousPosition.x, kart.position.z - previousPosition.z) > 3;
+    const teleported = hasPreviousPos &&
+      Math.hypot(kart.position.x - previousPosX, kart.position.z - previousPosZ) > 3;
     const reset = teleported || (previousMode !== null && previousMode !== snapshot.mode) ||
       (lastTick !== null && snapshot.tick < lastTick);
     const newImpact = lastContactCount !== null && kart.barrierContactCount > lastContactCount;
@@ -323,7 +325,7 @@ export function createKartAudio(): KartAudio {
     }
     // Observe even while silent, so activation/focus/reset cannot replay an old impact.
     lastTick = snapshot.tick; lastContactCount = kart.barrierContactCount;
-    lastSpeed = speedMps; previousPosition = { ...kart.position }; previousMode = snapshot.mode;
+    lastSpeed = speedMps; hasPreviousPos = true; previousPosX = kart.position.x; previousPosZ = kart.position.z; previousMode = snapshot.mode;
   }
 
   function getState(): KartAudioState {
@@ -339,7 +341,7 @@ export function createKartAudio(): KartAudio {
 
   function reset(): void {
     lastTick = null; lastContactCount = null; lastSpeed = 0;
-    previousPosition = null; previousMode = null;
+    hasPreviousPos = false; previousPosX = 0; previousPosZ = 0; previousMode = null;
     if (context && graph) {
       silenceImpacts(context.currentTime);
       for (const gain of [

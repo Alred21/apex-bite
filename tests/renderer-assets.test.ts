@@ -120,20 +120,18 @@ describe('renderer asset preloader and material-cloning seam', () => {
     expect(rigWithAssets.root.position.x).toBeCloseTo(snapshot.kart.position.x, 6);
   });
 
-  it('configureLoadedTexture applies SRGBColorSpace to albedo/livery, NoColorSpace to normal/roughness/AO, RepeatWrapping, and anisotropy 4', () => {
+  it('configureLoadedTexture applies SRGBColorSpace to albedo/livery, NoColorSpace to normal/roughness, RepeatWrapping, and anisotropy 4', () => {
     const albedo = configureLoadedTexture(new THREE.Texture(), 'albedo');
     const livery = configureLoadedTexture(new THREE.Texture(), 'livery');
     const normal = configureLoadedTexture(new THREE.Texture(), 'normal');
     const roughness = configureLoadedTexture(new THREE.Texture(), 'roughness');
-    const ao = configureLoadedTexture(new THREE.Texture(), 'ao');
 
     expect(albedo.colorSpace).toBe(THREE.SRGBColorSpace);
     expect(livery.colorSpace).toBe(THREE.SRGBColorSpace);
     expect(normal.colorSpace).toBe(THREE.NoColorSpace);
     expect(roughness.colorSpace).toBe(THREE.NoColorSpace);
-    expect(ao.colorSpace).toBe(THREE.NoColorSpace);
 
-    for (const tex of [albedo, livery, normal, roughness, ao]) {
+    for (const tex of [albedo, livery, normal, roughness]) {
       expect(tex.wrapS).toBe(THREE.RepeatWrapping);
       expect(tex.wrapT).toBe(THREE.RepeatWrapping);
       expect(tex.anisotropy).toBe(4);

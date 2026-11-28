@@ -6,6 +6,7 @@ import { buildSeamlessProtexBarriers } from './barriers';
 import { SkidRibbonSystem } from './skid-marks';
 import { applyGraphicsQuality, GraphicsQuality, loadGraphicsQuality } from './graphics';
 import { createKartRig } from './kart';
+import { OTL_RIG_CONFIG } from './kinematics';
 import {
   KartParticleSystem,
   SelectiveBloomPipeline,
@@ -464,16 +465,54 @@ export function createCircuitRenderer(
     syncPostProcessing();
   });
 
+  // Reusable scratch snapshot for Ghost Karts so they animate from their own
+  // recorded speed/steering without inheriting player pedals, impacts, or allocations.
+  const ghostKart: SessionSnapshot['kart'] = {
+    ...initialSnapshot.kart,
+    velocity: { x: 0, z: 0 },
+    position: { x: 0, z: 0 },
+    yawRateRadPerSecond: 0,
+    forwardAccelMps2: 0,
+    lateralAccelMps2: 0,
+    throttleInput: 0,
+    brakeInput: 0,
+    isTrailBraking: false,
+    axleScrub: 0,
+    slipRatio: 0,
+    barrierContact: false,
+    barrierContactCount: 0,
+    barrierImpactSpeedMps: 0,
+  };
+  const ghostCamera: SessionSnapshot['camera'] = {
+    ...initialSnapshot.camera,
+    mode: 'Chase Cam',
+  };
+  const ghostSnapshot: SessionSnapshot = {
+    ...initialSnapshot,
+    kart: ghostKart,
+    camera: ghostCamera,
+  };
+
   function updateGhost(rig: ReturnType<typeof buildGhostKartRig>, pose: GhostPose | null, snapshot: SessionSnapshot): void {
     if (!pose) { rig.root.visible = false; return; }
-    rig.update({
-      ...snapshot,
-      kart: { ...snapshot.kart, position: pose.position, headingRad: pose.headingRad,
-        speedKph: pose.speedKph, speedMps: pose.speedKph / 3.6,
-        steerAngleRad: pose.steerAngleRad, steeringWheelAngleRad: pose.steeringWheelAngleRad },
-      // A ghost is always viewed from outside, including in the player's Helmet Cam.
-      camera: { ...snapshot.camera, mode: 'Chase Cam' },
-    });
+    const speedMps = pose.speedKph / 3.6;
+    const estLatAccel = THREE.MathUtils.clamp(
+      (speedMps * speedMps * Math.tan(pose.steerAngleRad)) / OTL_RIG_CONFIG.wheelbaseMeters,
+      -14,
+      14,
+    );
+    ghostKart.position = pose.position;
+    ghostKart.headingRad = pose.headingRad;
+    ghostKart.speedKph = pose.speedKph;
+    ghostKart.speedMps = speedMps;
+    ghostKart.driveDirection = speedMps < 0 ? 'Reverse' : 'Forward';
+    ghostKart.steerAngleRad = pose.steerAngleRad;
+    ghostKart.steeringWheelAngleRad = pose.steeringWheelAngleRad;
+    ghostKart.lateralAccelMps2 = estLatAccel;
+    ghostSnapshot.elapsedSeconds = snapshot.elapsedSeconds;
+    ghostSnapshot.tick = snapshot.tick;
+    ghostSnapshot.mode = snapshot.mode;
+    rig.update(ghostSnapshot);
     // The combined Kart/Ghost footprint fits inside 2.2 m at any heading.
     // Keep intersecting geometry invisible, then restore it over 1.3 m of clearance.
     // Smoothstep has flat endpoints; tiny boundary motion cannot produce a pop.

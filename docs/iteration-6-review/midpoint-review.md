@@ -89,3 +89,9 @@ Captured from `tests/browser/recovery.html` via public `recoveryHarness` and HUD
 | [`browser-ghosts-separated.png`](./browser-ghosts-separated.png) | Separated Ghost Karts (`Both` mode) | `Reference Lap` Gold (`10.90 m` ahead) & `Personal Best` Emerald (`8.43 m` ahead) articulated Ghost Karts both clearly visible |
 | [`browser-hairpin-barriers.png`](./browser-hairpin-barriers.png) | Turn 3 hairpin (`Corner Drill` `T3`) | Station `80.41 m`, `26.5 km/h`, seamless spline-mitered Protex Barriers, rubbered-in racing line & Corner Execution Card |
 | [`browser-arena-gantry.png`](./browser-arena-gantry.png) | Start/finish straight (`station 346.53 m`) | Overhead steel truss gantry, live 5-pod green start-light tree, digital timing scoreboard (`LAP 01/12 36.80`), pit/charging bay with 3 parked driverless Karts, grid boxes & Turn 1 marshal LED |
+
+---
+
+## 6. Midpoint Gate Approval
+
+- **User Midpoint Gate (`#56`) Decision:** Approved (`"Yes looks good"`) after visual review of the 5 post-fix Blender Cycles close-ups and live browser captures, authorizing Wave 5 (`#57`, `#58`, `#59`, `#60`) execution and closing `#56`.

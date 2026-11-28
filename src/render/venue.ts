@@ -6,9 +6,11 @@ import { createIndoorArenaEnvironment } from './environment';
 import type { GraphicsQuality } from './graphics';
 import {
   computeArenaLayout,
+  createScoreboardScratch,
+  createStartLightsScratch,
   deriveMarshalSignalState,
-  deriveStartLightsState,
-  formatScoreboardData,
+  deriveStartLightsStateInto,
+  formatScoreboardDataInto,
   getVenueQualityVisibility,
   type ArenaLayout,
   type ScoreboardDisplayData,
@@ -562,7 +564,8 @@ export function createIndoorVenue(
   const propsScene = assets?.venuePropsGltf?.scene ?? null;
   const highBayProto = propsScene?.getObjectByName('Arena_HighBay_Lamp') ?? null;
   if (highBayProto) {
-    highBayProto.traverse((child) => {
+    const highBayClone = cloneAssetSceneWithUniqueMaterials(highBayProto);
+    highBayClone.traverse((child) => {
       if (
         child instanceof THREE.Mesh &&
         child.name === 'HighBay_Diffuser' &&
@@ -572,7 +575,7 @@ export function createIndoorVenue(
       }
     });
     const lampTransforms = layout.highBayLamps.map((l) => makeTransformMatrix(l.x, l.y, l.z));
-    addPropInstances(highBayProto, lampTransforms, shellGroup, {
+    addPropInstances(highBayClone, lampTransforms, shellGroup, {
       castShadow: false,
       receiveShadow: false,
     });
@@ -898,6 +901,8 @@ export function createIndoorVenue(
   // Live update state tracking
   let prevIsClean = true;
   let dirtyCueUntilSeconds = -1;
+  const lightsScratch = createStartLightsScratch();
+  const scoreboardScratch = createScoreboardScratch();
 
   function applyQuality(quality: GraphicsQuality): void {
     const vis = getVenueQualityVisibility(quality);
@@ -924,7 +929,7 @@ export function createIndoorVenue(
     }
 
     const dirtyCueActive = t < dirtyCueUntilSeconds;
-    const lightsState = deriveStartLightsState(snapshot, dirtyCueActive);
+    const lightsState = deriveStartLightsStateInto(lightsScratch, snapshot, dirtyCueActive);
     for (let i = 0; i < startLightPodMats.length; i++) {
       const podSpec = lightsState.pods[i];
       const mat = startLightPodMats[i];
@@ -936,7 +941,7 @@ export function createIndoorVenue(
     }
 
     if (scoreboardController) {
-      scoreboardController.update(formatScoreboardData(snapshot));
+      scoreboardController.update(formatScoreboardDataInto(scoreboardScratch, snapshot));
     }
 
     const marshalState = deriveMarshalSignalState(snapshot);

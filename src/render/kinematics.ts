@@ -158,15 +158,51 @@ function buildSidePrecomputed(side: -1 | 1): SidePrecomputed {
 const SIDE_LEFT = buildSidePrecomputed(-1);
 const SIDE_RIGHT = buildSidePrecomputed(1);
 
-function solveSideFourBar(
+const tmpFourBarDiff = new THREE.Vector3();
+const tmpIkToTarget = new THREE.Vector3();
+const tmpIkDir = new THREE.Vector3();
+const tmpIkBend = new THREE.Vector3();
+const tmpArmShoulder = new THREE.Vector3();
+const tmpArmSteerQuat = new THREE.Quaternion();
+const tmpLegHip = new THREE.Vector3();
+const tmpLegPivot = new THREE.Vector3();
+const tmpLegQuat = new THREE.Quaternion();
+const tmpLegSole = new THREE.Vector3();
+const tmpLegOffset = new THREE.Vector3();
+
+function createSideSolutionScratch(side: -1 | 1): SteeringSideSolution {
+  const prep = side < 0 ? SIDE_LEFT : SIDE_RIGHT;
+  return {
+    steerRad: 0,
+    knuckleRotationRad: 0,
+    kingpinAxis: prep.kingpinAxis.clone(),
+    knuckleQuat: new THREE.Quaternion(),
+    tieRodStart: new THREE.Vector3(),
+    tieRodEnd: new THREE.Vector3(),
+    rodLength: prep.rodLength,
+  };
+}
+
+/** Allocates a reusable destination struct for `solveSteeringFourBarInto`. */
+export function createSteeringFourBarScratch(): SteeringFourBarSolution {
+  return {
+    steeringWheelAngleRad: 0,
+    pitmanQuat: new THREE.Quaternion(),
+    left: createSideSolutionScratch(-1),
+    right: createSideSolutionScratch(1),
+  };
+}
+
+function solveSideFourBarInto(
   prep: SidePrecomputed,
   pitmanQuat: THREE.Quaternion,
+  out: SteeringSideSolution,
 ): SteeringSideSolution {
-  const tieRodStart = prep.pitmanBallRest.clone().applyQuaternion(pitmanQuat).add(PITMAN_PIVOT_VEC);
-  const d = tieRodStart.clone().sub(prep.circleCenter);
-  const A = 2 * d.dot(prep.u);
-  const B = 2 * d.dot(prep.v);
-  const C = prep.uSq + d.lengthSq() - prep.rodLength * prep.rodLength;
+  out.tieRodStart.copy(prep.pitmanBallRest).applyQuaternion(pitmanQuat).add(PITMAN_PIVOT_VEC);
+  tmpFourBarDiff.copy(out.tieRodStart).sub(prep.circleCenter);
+  const A = 2 * tmpFourBarDiff.dot(prep.u);
+  const B = 2 * tmpFourBarDiff.dot(prep.v);
+  const C = prep.uSq + tmpFourBarDiff.lengthSq() - prep.rodLength * prep.rodLength;
   const R = Math.hypot(A, B);
 
   let knuckleRotationRad = 0;
@@ -179,22 +215,17 @@ function solveSideFourBar(
     knuckleRotationRad = Math.abs(t1) <= Math.abs(t2) ? t1 : t2;
   }
 
-  const tieRodEnd = prep.circleCenter
-    .clone()
+  out.tieRodEnd
+    .copy(prep.circleCenter)
     .addScaledVector(prep.u, Math.cos(knuckleRotationRad))
     .addScaledVector(prep.v, Math.sin(knuckleRotationRad));
 
-  const knuckleQuat = new THREE.Quaternion().setFromAxisAngle(prep.kingpinAxis, knuckleRotationRad);
-
-  return {
-    steerRad: -knuckleRotationRad,
-    knuckleRotationRad,
-    kingpinAxis: prep.kingpinAxis.clone(),
-    knuckleQuat,
-    tieRodStart,
-    tieRodEnd,
-    rodLength: prep.rodLength,
-  };
+  out.knuckleQuat.setFromAxisAngle(prep.kingpinAxis, knuckleRotationRad);
+  out.steerRad = -knuckleRotationRad;
+  out.knuckleRotationRad = knuckleRotationRad;
+  out.kingpinAxis.copy(prep.kingpinAxis);
+  out.rodLength = prep.rodLength;
+  return out;
 }
 
 /**
@@ -214,22 +245,66 @@ export function ackermannSteeringAngles(steerAngleRad: number): {
   };
 }
 
+/** Zero-allocation in-place 4-bar solver writing directly into `out`. */
+export function solveSteeringFourBarInto(
+  steeringWheelAngleRad: number,
+  out: SteeringFourBarSolution,
+): SteeringFourBarSolution {
+  out.steeringWheelAngleRad = steeringWheelAngleRad;
+  out.pitmanQuat.setFromAxisAngle(LOWER_STEERING_COLUMN_AXIS_BACK, -steeringWheelAngleRad);
+  solveSideFourBarInto(SIDE_LEFT, out.pitmanQuat, out.left);
+  solveSideFourBarInto(SIDE_RIGHT, out.pitmanQuat, out.right);
+  return out;
+}
+
 /**
  * Solves the exact 3D rigid circle-sphere 4-bar steering linkage driven by the
  * steering column & welded Pitman arm rotating by `-steeringWheelAngleRad`
  * around the driver-facing column axis (`LOWER_STEERING_COLUMN_AXIS_BACK`).
  */
 export function solveSteeringFourBar(steeringWheelAngleRad: number): SteeringFourBarSolution {
-  const pitmanQuat = new THREE.Quaternion().setFromAxisAngle(
-    LOWER_STEERING_COLUMN_AXIS_BACK,
-    -steeringWheelAngleRad,
+  return solveSteeringFourBarInto(steeringWheelAngleRad, createSteeringFourBarScratch());
+}
+
+function solveTwoBoneIKInto(
+  root: THREE.Vector3,
+  target: THREE.Vector3,
+  upperLength: number,
+  lowerLength: number,
+  poleDirection: THREE.Vector3,
+  midOut: THREE.Vector3,
+  endOut: THREE.Vector3,
+): void {
+  tmpIkToTarget.copy(target).sub(root);
+  const rawDist = tmpIkToTarget.length();
+  if (rawDist > 1e-6) {
+    tmpIkDir.copy(tmpIkToTarget).divideScalar(rawDist);
+  } else {
+    tmpIkDir.set(1, 0, 0);
+  }
+
+  const minReach = Math.abs(upperLength - lowerLength) + 1e-5;
+  const maxReach = upperLength + lowerLength - 1e-5;
+  const clampedDist = THREE.MathUtils.clamp(rawDist, minReach, maxReach);
+
+  tmpIkBend.copy(poleDirection).addScaledVector(tmpIkDir, -poleDirection.dot(tmpIkDir));
+  if (tmpIkBend.lengthSq() < 1e-8) {
+    tmpIkBend.set(0, 1, 0).addScaledVector(tmpIkDir, -tmpIkDir.y);
+    if (tmpIkBend.lengthSq() < 1e-8) tmpIkBend.set(0, 0, 1);
+  }
+  tmpIkBend.normalize();
+
+  const cosAlpha = THREE.MathUtils.clamp(
+    (upperLength * upperLength + clampedDist * clampedDist - lowerLength * lowerLength) /
+      (2 * upperLength * clampedDist),
+    -1,
+    1,
   );
-  return {
-    steeringWheelAngleRad,
-    pitmanQuat,
-    left: solveSideFourBar(SIDE_LEFT, pitmanQuat),
-    right: solveSideFourBar(SIDE_RIGHT, pitmanQuat),
-  };
+  const along = upperLength * cosAlpha;
+  const perp = Math.sqrt(Math.max(0, upperLength * upperLength - along * along));
+
+  midOut.copy(root).addScaledVector(tmpIkDir, along).addScaledVector(tmpIkBend, perp);
+  endOut.copy(root).addScaledVector(tmpIkDir, clampedDist);
 }
 
 /**
@@ -244,33 +319,9 @@ export function solveTwoBoneIK(
   lowerLength: number,
   poleDirection: THREE.Vector3,
 ): TwoBoneIKSolution {
-  const toTarget = target.clone().sub(root);
-  const rawDist = toTarget.length();
-  const dir = rawDist > 1e-6 ? toTarget.divideScalar(rawDist) : new THREE.Vector3(1, 0, 0);
-
-  const minReach = Math.abs(upperLength - lowerLength) + 1e-5;
-  const maxReach = upperLength + lowerLength - 1e-5;
-  const clampedDist = THREE.MathUtils.clamp(rawDist, minReach, maxReach);
-
-  const bend = poleDirection.clone().addScaledVector(dir, -poleDirection.dot(dir));
-  if (bend.lengthSq() < 1e-8) {
-    bend.set(0, 1, 0).addScaledVector(dir, -dir.y);
-    if (bend.lengthSq() < 1e-8) bend.set(0, 0, 1);
-  }
-  bend.normalize();
-
-  const cosAlpha = THREE.MathUtils.clamp(
-    (upperLength * upperLength + clampedDist * clampedDist - lowerLength * lowerLength) /
-      (2 * upperLength * clampedDist),
-    -1,
-    1,
-  );
-  const along = upperLength * cosAlpha;
-  const perp = Math.sqrt(Math.max(0, upperLength * upperLength - along * along));
-
-  const mid = root.clone().addScaledVector(dir, along).addScaledVector(bend, perp);
-  const end = root.clone().addScaledVector(dir, clampedDist);
-
+  const mid = new THREE.Vector3();
+  const end = new THREE.Vector3();
+  solveTwoBoneIKInto(root, target, upperLength, lowerLength, poleDirection, mid, end);
   return { mid, end };
 }
 
@@ -319,6 +370,61 @@ export function computeDriverHeadYawRad(steerAngleRad: number): number {
   return yaw === 0 ? 0 : yaw;
 }
 
+/** Allocates a reusable `DriverArmPose` struct for `solveDriverArmPoseInto`. */
+export function createDriverArmPoseScratch(): DriverArmPose {
+  return {
+    shoulder: new THREE.Vector3(),
+    elbow: new THREE.Vector3(),
+    wrist: new THREE.Vector3(),
+    wristTarget: new THREE.Vector3(),
+    pole: new THREE.Vector3(),
+  };
+}
+
+/** Zero-allocation in-place 2-bone arm IK solver writing into `out`. */
+export function solveDriverArmPoseInto(
+  side: -1 | 1,
+  steeringWheelAngleRad: number,
+  torsoLeanRad: number,
+  out: DriverArmPose,
+): DriverArmPose {
+  tmpArmShoulder
+    .set(
+      OTL_RIG_CONFIG.driverShoulder[0],
+      OTL_RIG_CONFIG.driverShoulder[1],
+      side * OTL_RIG_CONFIG.driverShoulder[2],
+    )
+    .sub(HIP_PIVOT_VEC);
+  if (torsoLeanRad !== 0) {
+    tmpArmShoulder.applyAxisAngle(X_AXIS_UNIT, torsoLeanRad);
+  }
+  out.shoulder.copy(tmpArmShoulder).add(HIP_PIVOT_VEC);
+
+  const tilt = OTL_RIG_CONFIG.steeringWheelHub.tiltRad;
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
+  const [gx, gy, gz] = OTL_RIG_CONFIG.gloveGripOffset;
+  out.wristTarget.set(
+    gx * ct - gy * st + OTL_RIG_CONFIG.gloveWristLocal[0],
+    gx * st + gy * ct + OTL_RIG_CONFIG.gloveWristLocal[1],
+    side * gz + OTL_RIG_CONFIG.gloveWristLocal[2],
+  );
+  tmpArmSteerQuat.setFromAxisAngle(UPPER_STEERING_COLUMN_AXIS_BACK, -steeringWheelAngleRad);
+  out.wristTarget.applyQuaternion(tmpArmSteerQuat).add(STEER_HUB_VEC);
+
+  out.pole.set(-0.05, -0.15, side * 0.99).normalize();
+  solveTwoBoneIKInto(
+    out.shoulder,
+    out.wristTarget,
+    OTL_RIG_CONFIG.driverUpperArmLength,
+    OTL_RIG_CONFIG.driverForearmLength,
+    out.pole,
+    out.elbow,
+    out.wrist,
+  );
+  return out;
+}
+
 /**
  * Solves 2-bone arm IK from the lateral-G-leaned shoulder socket to the
  * rotated F1 steering-wheel wrist target (`side: -1 = left, +1 = right`).
@@ -328,47 +434,79 @@ export function solveDriverArmPose(
   steeringWheelAngleRad: number,
   torsoLeanRad = 0,
 ): DriverArmPose {
-  const shoulderLocal = new THREE.Vector3(
-    OTL_RIG_CONFIG.driverShoulder[0],
-    OTL_RIG_CONFIG.driverShoulder[1],
-    side * OTL_RIG_CONFIG.driverShoulder[2],
-  ).sub(HIP_PIVOT_VEC);
-  if (torsoLeanRad !== 0) {
-    shoulderLocal.applyAxisAngle(X_AXIS_UNIT, torsoLeanRad);
-  }
-  const shoulder = shoulderLocal.add(HIP_PIVOT_VEC);
+  return solveDriverArmPoseInto(side, steeringWheelAngleRad, torsoLeanRad, createDriverArmPoseScratch());
+}
 
-  const tilt = OTL_RIG_CONFIG.steeringWheelHub.tiltRad;
-  const ct = Math.cos(tilt);
-  const st = Math.sin(tilt);
-  const [gx, gy, gz] = OTL_RIG_CONFIG.gloveGripOffset;
-  const wristLocalInHub = new THREE.Vector3(
-    gx * ct - gy * st + OTL_RIG_CONFIG.gloveWristLocal[0],
-    gx * st + gy * ct + OTL_RIG_CONFIG.gloveWristLocal[1],
-    side * gz + OTL_RIG_CONFIG.gloveWristLocal[2],
-  );
-  const steerQuat = new THREE.Quaternion().setFromAxisAngle(
-    UPPER_STEERING_COLUMN_AXIS_BACK,
-    -steeringWheelAngleRad,
-  );
-  const wristTarget = wristLocalInHub.applyQuaternion(steerQuat).add(STEER_HUB_VEC);
-
-  const pole = new THREE.Vector3(-0.05, -0.15, side * 0.99).normalize();
-  const ik = solveTwoBoneIK(
-    shoulder,
-    wristTarget,
-    OTL_RIG_CONFIG.driverUpperArmLength,
-    OTL_RIG_CONFIG.driverForearmLength,
-    pole,
-  );
-
+/** Allocates a reusable `DriverLegPose` struct for `solveDriverLegPoseInto`. */
+export function createDriverLegPoseScratch(): DriverLegPose {
   return {
-    shoulder,
-    elbow: ik.mid,
-    wrist: ik.end,
-    wristTarget,
-    pole,
+    hip: new THREE.Vector3(),
+    knee: new THREE.Vector3(),
+    ankle: new THREE.Vector3(),
+    ankleTarget: new THREE.Vector3(),
+    soleContact: new THREE.Vector3(),
+    bootPitchRad: 0,
+    pole: new THREE.Vector3(),
   };
+}
+
+/** Zero-allocation in-place 2-bone leg IK solver writing into `out`. */
+export function solveDriverLegPoseInto(
+  side: -1 | 1,
+  pedalInput: number,
+  torsoLeanRad: number,
+  out: DriverLegPose,
+): DriverLegPose {
+  const clamped = THREE.MathUtils.clamp(pedalInput, 0, 1);
+  const bootPitchRad = clamped === 0 ? 0 : -clamped * OTL_RIG_CONFIG.pedalTravelAngleRad;
+
+  tmpLegHip
+    .set(
+      OTL_RIG_CONFIG.driverHipJoint[0],
+      OTL_RIG_CONFIG.driverHipJoint[1],
+      side * OTL_RIG_CONFIG.driverHipJoint[2],
+    )
+    .sub(HIP_PIVOT_VEC);
+  if (torsoLeanRad !== 0) {
+    tmpLegHip.applyAxisAngle(X_AXIS_UNIT, torsoLeanRad);
+  }
+  out.hip.copy(tmpLegHip).add(HIP_PIVOT_VEC);
+
+  tmpLegPivot.set(
+    OTL_RIG_CONFIG.pedalPivot[0],
+    OTL_RIG_CONFIG.pedalPivot[1],
+    side * OTL_RIG_CONFIG.pedalPivot[2],
+  );
+  tmpLegQuat.setFromAxisAngle(Z_AXIS_UNIT, bootPitchRad);
+
+  tmpLegSole.set(
+    OTL_RIG_CONFIG.pedalSoleLocal[0],
+    OTL_RIG_CONFIG.pedalSoleLocal[1] - clamped * OTL_RIG_CONFIG.pedalSlideTangentialMeters,
+    0,
+  );
+  out.soleContact.copy(tmpLegSole).applyQuaternion(tmpLegQuat).add(tmpLegPivot);
+
+  tmpLegOffset
+    .set(
+      OTL_RIG_CONFIG.pedalAnkleOffset[0],
+      OTL_RIG_CONFIG.pedalAnkleOffset[1],
+      OTL_RIG_CONFIG.pedalAnkleOffset[2],
+    )
+    .applyQuaternion(tmpLegQuat);
+  out.ankleTarget.copy(out.soleContact).add(tmpLegOffset);
+
+  out.pole.set(0.0, 0.72, side * 0.69).normalize();
+  solveTwoBoneIKInto(
+    out.hip,
+    out.ankleTarget,
+    OTL_RIG_CONFIG.driverThighLength,
+    OTL_RIG_CONFIG.driverShinLength,
+    out.pole,
+    out.knee,
+    out.ankle,
+  );
+  out.bootPitchRad = bootPitchRad;
+  return out;
 }
 
 /**
@@ -380,53 +518,5 @@ export function solveDriverLegPose(
   pedalInput: number,
   torsoLeanRad = 0,
 ): DriverLegPose {
-  const clamped = THREE.MathUtils.clamp(pedalInput, 0, 1);
-  const bootPitchRad = clamped === 0 ? 0 : -clamped * OTL_RIG_CONFIG.pedalTravelAngleRad;
-
-  const hipLocal = new THREE.Vector3(
-    OTL_RIG_CONFIG.driverHipJoint[0],
-    OTL_RIG_CONFIG.driverHipJoint[1],
-    side * OTL_RIG_CONFIG.driverHipJoint[2],
-  ).sub(HIP_PIVOT_VEC);
-  if (torsoLeanRad !== 0) {
-    hipLocal.applyAxisAngle(X_AXIS_UNIT, torsoLeanRad);
-  }
-  const hip = hipLocal.add(HIP_PIVOT_VEC);
-
-  const pedalPivot = new THREE.Vector3(
-    OTL_RIG_CONFIG.pedalPivot[0],
-    OTL_RIG_CONFIG.pedalPivot[1],
-    side * OTL_RIG_CONFIG.pedalPivot[2],
-  );
-  const pedalQuat = new THREE.Quaternion().setFromAxisAngle(Z_AXIS_UNIT, bootPitchRad);
-
-  // Contact point on pedal grip plate (with subtle tangential heel-pivot slide as depressed)
-  const soleLocal = new THREE.Vector3(
-    OTL_RIG_CONFIG.pedalSoleLocal[0],
-    OTL_RIG_CONFIG.pedalSoleLocal[1] - clamped * OTL_RIG_CONFIG.pedalSlideTangentialMeters,
-    0,
-  );
-  const soleContact = soleLocal.clone().applyQuaternion(pedalQuat).add(pedalPivot);
-
-  const ankleOffset = new THREE.Vector3(...OTL_RIG_CONFIG.pedalAnkleOffset).applyQuaternion(pedalQuat);
-  const ankleTarget = soleContact.clone().add(ankleOffset);
-
-  const pole = new THREE.Vector3(0.0, 0.72, side * 0.69).normalize();
-  const ik = solveTwoBoneIK(
-    hip,
-    ankleTarget,
-    OTL_RIG_CONFIG.driverThighLength,
-    OTL_RIG_CONFIG.driverShinLength,
-    pole,
-  );
-
-  return {
-    hip,
-    knee: ik.mid,
-    ankle: ik.end,
-    ankleTarget,
-    soleContact,
-    bootPitchRad,
-    pole,
-  };
+  return solveDriverLegPoseInto(side, pedalInput, torsoLeanRad, createDriverLegPoseScratch());
 }

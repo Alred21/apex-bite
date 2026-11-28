@@ -7,7 +7,7 @@ export interface RendererAssets {
   textures: Record<string, THREE.Texture>;
 }
 
-export type TextureChannel = 'albedo' | 'livery' | 'normal' | 'roughness' | 'ao';
+export type TextureChannel = 'albedo' | 'livery' | 'normal' | 'roughness';
 
 export interface TextureAssetSpec {
   key: string;

@@ -1,7 +1,8 @@
-import { CameraSettings, DrillTargetId, KeyboardAssistanceSettings, PracticeMode, SessionSnapshot } from '../simulation/types';
+import { CameraMode, CameraSettings, DrillTargetId, KeyboardAssistanceSettings, PracticeMode, SessionSnapshot } from '../simulation/types';
 import { GraphicsQuality } from '../render/graphics';
 import type { KartAudioState } from '../audio/kart-audio';
 import { DEFAULT_DRIVING_BINDINGS, DRIVING_ACTION_LABELS, formatDrivingKey, type DrivingAction, type DrivingBindings, type BindingChangeResult } from './driver-controls';
+import { createHelmetVisorOverlay, loadHelmetVisorOverlay, saveHelmetVisorOverlay } from './helmet-visor';
 
 export interface HudCallbacks {
   getDrivingBindings?: () => DrivingBindings;
@@ -27,6 +28,8 @@ export interface HudCallbacks {
 
 export interface HudView {
   update(snapshot: SessionSnapshot): void;
+  toggleMinimalMode(): boolean;
+  isMinimalMode(): boolean;
 }
 
 function formatSeconds(sec: number | null): string {
@@ -37,6 +40,7 @@ function formatSeconds(sec: number | null): string {
 export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): HudView {
   root.innerHTML = `
     <div class="hud-top-row">
+      <button type="button" class="hud-btn hud-minimal-restore" id="hud-btn-hud-restore" hidden title="Restore Full HUD (H)">HUD [H]: Minimal</button>
       <div class="hud-panel hud-quick-bar" aria-label="Controls Bar">
         <p id="hud-driving-hint" class="driving-hint"></p>
         <div class="brand-title">APEX BITE <span class="brand-sub">K1 TORONTO</span></div>
@@ -106,6 +110,9 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
           </div>
           <button type="button" class="hud-btn" id="hud-btn-data" title="Export or Import Training Data JSON">
             DATA JSON
+          </button>
+          <button type="button" class="hud-btn" id="hud-btn-hud-mode" title="Toggle Minimal driving HUD (H)">
+            HUD [H]: <strong id="hud-hud-mode-label">Full</strong>
           </button>
         </div>
       </div>
@@ -240,6 +247,7 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
         <label for="hud-camera-motion">Camera motion <output id="hud-camera-motion-value" for="hud-camera-motion">35%</output></label>
         <input id="hud-camera-motion" type="range" min="0" max="100" step="5" value="35" />
         <p class="dialog-desc">Set motion to 0% to fully disable feedback. Your view still follows the Kart. Changes apply immediately and remain when you restart.</p>
+        <label class="camera-toggle-row" for="hud-camera-visor-overlay"><span>Helmet Cam visor periphery</span><input id="hud-camera-visor-overlay" type="checkbox" /></label>
         <div class="dialog-actions"><button type="submit" class="hud-btn">Close view settings</button></div>
       </form>
     </dialog>
@@ -355,6 +363,16 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
   refreshBindings();
   cameraFov.addEventListener('input', () => callbacks.onSetCameraSettings?.({ fieldOfViewDegrees: Number(cameraFov.value) }));
   cameraMotion.addEventListener('input', () => callbacks.onSetCameraSettings?.({ motionStrength: Number(cameraMotion.value) / 100 }));
+  const visorOverlay = createHelmetVisorOverlay(root);
+  const cameraVisorToggle = root.querySelector<HTMLInputElement>('#hud-camera-visor-overlay')!;
+  let visorEnabled = loadHelmetVisorOverlay();
+  let lastCameraMode: CameraMode = 'Chase Cam';
+  cameraVisorToggle.checked = visorEnabled;
+  cameraVisorToggle.addEventListener('change', () => {
+    visorEnabled = cameraVisorToggle.checked;
+    saveHelmetVisorOverlay(visorEnabled);
+    visorOverlay.update(visorEnabled, lastCameraMode);
+  });
   const graphicsWrap = root.querySelector<HTMLElement>('#hud-graphics-wrap')!;
   const graphicsSelect = root.querySelector<HTMLSelectElement>('#hud-graphics-quality')!;
   graphicsWrap.hidden = !callbacks.onSelectGraphicsQuality;
@@ -404,6 +422,33 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
   const ghostBtn = root.querySelector<HTMLButtonElement>('#hud-btn-ghost')!;
   const ghostLabel = root.querySelector<HTMLElement>('#hud-ghost-label')!;
   const dataBtn = root.querySelector<HTMLButtonElement>('#hud-btn-data')!;
+  const hudModeBtn = root.querySelector<HTMLButtonElement>('#hud-btn-hud-mode')!;
+  const hudModeLabel = root.querySelector<HTMLElement>('#hud-hud-mode-label')!;
+  const hudRestoreBtn = root.querySelector<HTMLButtonElement>('#hud-btn-hud-restore')!;
+  let minimalMode = false;
+  root.dataset.hudMode = 'full';
+
+  function toggleMinimalMode(): boolean {
+    minimalMode = !minimalMode;
+    root.dataset.hudMode = minimalMode ? 'minimal' : 'full';
+    hudModeLabel.textContent = minimalMode ? 'Minimal' : 'Full';
+    hudRestoreBtn.hidden = !minimalMode;
+    return minimalMode;
+  }
+
+  function isMinimalMode(): boolean {
+    return minimalMode;
+  }
+
+  hudModeBtn.addEventListener('click', () => {
+    toggleMinimalMode();
+    hudModeBtn.blur();
+  });
+
+  hudRestoreBtn.addEventListener('click', () => {
+    toggleMinimalMode();
+    hudRestoreBtn.blur();
+  });
 
   const lapBadge = root.querySelector<HTMLElement>('#hud-lap-badge')!;
   const cleanBadge = root.querySelector<HTMLElement>('#hud-clean-badge')!;
@@ -654,6 +699,8 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
     latestTrainingData = snapshot.trainingData;
     if (dataDialog.open && needsRecordRefresh) refreshRecordInspection();
     const { kart, camera, lap, ghost, drill, mode, timeTrial } = snapshot;
+    lastCameraMode = camera.mode;
+    visorOverlay.update(visorEnabled, camera.mode);
     root.dataset.cameraMode = camera.mode === 'Helmet Cam' ? 'helmet' : 'chase';
     steeringSensitivity.value = String(Math.round(snapshot.keyboardAssistance.steeringSensitivity * 100));
     steeringSensitivityValue.value = `${Math.round(snapshot.keyboardAssistance.steeringSensitivity * 100)}%`;
@@ -815,7 +862,7 @@ export function createHudView(root: HTMLElement, callbacks: HudCallbacks = {}): 
     drawMinimap(snapshot);
   }
 
-  return { update };
+  return { update, toggleMinimalMode, isMinimalMode };
 }
 export type { PracticeMode };
 

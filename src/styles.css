@@ -659,3 +659,38 @@ body,
 #hud-root[data-camera-mode="helmet"] .dynamics-indicators { grid-column: 1 / -1; width: auto; flex-direction: row; align-items: center; gap: 10px; }
 #hud-root[data-camera-mode="helmet"] .status-pill { white-space: nowrap; font-size: 0.6rem; }
 #hud-root[data-camera-mode="helmet"] .scrub-meter-row { flex: 1; min-width: 0; }
+
+/* === Ticket #58: Helmet Cam visor periphery overlay & toggle === */
+.camera-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.camera-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+.helmet-visor-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(6, 9, 15, 0.56) 0%,
+      rgba(6, 9, 15, 0.24) 7%,
+      rgba(6, 9, 15, 0) 17%
+    ),
+    radial-gradient(
+      ellipse 58% 56% at 50% 56%,
+      rgba(6, 9, 15, 0) 65%,
+      rgba(6, 9, 15, 0.22) 84%,
+      rgba(4, 7, 12, 0.62) 100%
+    );
+}
+

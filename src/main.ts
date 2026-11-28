@@ -62,12 +62,14 @@ async function bootstrap(): Promise<void> {
     audio.reset();
   };
   const renderer = createCircuitRenderer(canvas, session.getSnapshot(), assets);
+  let hudRef: ReturnType<typeof createHudView> | undefined;
   controls = bindDriverControls((shortcut) => {
     if (shortcut === 'camera') session.toggleCamera();
     else if (shortcut === 'line') session.toggleRacingLine();
     else if (shortcut === 'ghost') session.cycleGhostMode();
     else if (shortcut === 'mode') togglePracticeMode();
     else if (shortcut === 'reset') reset();
+    else if (shortcut === 'hud') hudRef?.toggleMinimalMode();
   }, releaseInputs);
 
   const hud = createHudView(hudRoot, {
@@ -109,6 +111,7 @@ async function bootstrap(): Promise<void> {
       session.importTrainingDataJson(json);
     },
   });
+  hudRef = hud;
 
   let lastTimeMs = performance.now();
   let accumulatorSeconds = 0;

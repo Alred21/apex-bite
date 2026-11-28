@@ -6,6 +6,11 @@ import { buildSeamlessProtexBarriers } from './barriers';
 import { SkidRibbonSystem } from './skid-marks';
 import { applyGraphicsQuality, GraphicsQuality, loadGraphicsQuality } from './graphics';
 import { createKartRig } from './kart';
+import {
+  KartParticleSystem,
+  SelectiveBloomPipeline,
+  shouldUseSelectiveBloom,
+} from './effects';
 import type { RendererAssets } from './assets';
 
 function nearestRacingLineDistance(
@@ -323,7 +328,7 @@ function buildRacingLineRibbon(initialSnapshot: SessionSnapshot): {
 function buildGhostKartRig(tintColor: number, assets?: RendererAssets) {
   // Each rig owns its materials. Reusing the same model construction keeps
   // geometry and driver updates in step without tinting the player's Kart.
-  const rig = createKartRig(assets);
+  const rig = createKartRig(assets, { isGhost: true });
   const tint = new THREE.Color(tintColor);
   const materials = new Map<THREE.Material, number>();
   rig.root.traverse((object) => {
@@ -352,7 +357,18 @@ export interface CircuitRenderer {
   setGraphicsQuality(quality: GraphicsQuality): void;
   getGraphicsQuality(): GraphicsQuality;
   /** Read-only production counters for repeatable performance QA. */
-  getDiagnostics(): { calls: number; triangles: number; geometries: number; textures: number; programs: number; activeSkidMarks: number; skidCapacity: number };
+  getDiagnostics(): {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    programs: number;
+    activeSkidMarks: number;
+    skidCapacity: number;
+    activeParticles: number;
+    bloomEnabled: boolean;
+  };
+  dispose?(): void;
 }
 
 export function createCircuitRenderer(
@@ -362,6 +378,8 @@ export function createCircuitRenderer(
 ): CircuitRenderer {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0f17);
@@ -375,11 +393,39 @@ export function createCircuitRenderer(
 
   const circuit = initialSnapshot.circuit;
   const venue = createIndoorVenue(renderer, scene, circuit, assets);
+  const particleSystem = new KartParticleSystem(128);
+  scene.add(particleSystem.points);
+
+  let bloomPipeline: SelectiveBloomPipeline | null = null;
   let graphicsQuality = loadGraphicsQuality();
+
+  function syncPostProcessing(): void {
+    const pixelRatio = renderer.getPixelRatio();
+    particleSystem.setPixelRatio(pixelRatio);
+    if (shouldUseSelectiveBloom(graphicsQuality)) {
+      if (!bloomPipeline) {
+        bloomPipeline = new SelectiveBloomPipeline(
+          renderer,
+          scene,
+          camera,
+          window.innerWidth,
+          window.innerHeight,
+          pixelRatio,
+        );
+      } else {
+        bloomPipeline.resize(window.innerWidth, window.innerHeight, pixelRatio);
+      }
+    } else if (bloomPipeline) {
+      bloomPipeline.dispose();
+      bloomPipeline = null;
+    }
+  }
+
   function setGraphicsQuality(quality: GraphicsQuality): void {
     graphicsQuality = quality;
     applyGraphicsQuality(renderer, venue.keyLight, quality);
     venue.applyQuality(quality);
+    syncPostProcessing();
   }
   setGraphicsQuality(graphicsQuality);
   scene.add(
@@ -395,9 +441,12 @@ export function createCircuitRenderer(
   const racingLineRibbon = buildRacingLineRibbon(initialSnapshot);
   scene.add(racingLineRibbon.mesh);
 
-  const kartRig = createKartRig(assets);
+  const kartRig = createKartRig(assets, { isGhost: false });
   kartRig.root.traverse((object) => {
-    if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true; }
+    if (object instanceof THREE.Mesh && !object.name.startsWith('Kart_Contact_AO_')) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    }
   });
   scene.add(kartRig.root);
 
@@ -412,6 +461,7 @@ export function createCircuitRenderer(
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     applyGraphicsQuality(renderer, venue.keyLight, graphicsQuality);
+    syncPostProcessing();
   });
 
   function updateGhost(rig: ReturnType<typeof buildGhostKartRig>, pose: GhostPose | null, snapshot: SessionSnapshot): void {
@@ -447,6 +497,7 @@ export function createCircuitRenderer(
     updateGhost(personalBestGhost, ghost.personalBestPose, snapshot);
 
     skidSystem.update(snapshot);
+    particleSystem.update(snapshot, graphicsQuality !== 'Performance');
 
     if (camera.fov !== camState.settings.fieldOfViewDegrees) {
       camera.fov = camState.settings.fieldOfViewDegrees;
@@ -457,7 +508,11 @@ export function createCircuitRenderer(
     camera.lookAt(camState.lookAt.x, camState.lookAt.y, camState.lookAt.z);
     camera.rotateZ(camState.rollRad);
 
-    renderer.render(scene, camera);
+    if (bloomPipeline && shouldUseSelectiveBloom(graphicsQuality)) {
+      bloomPipeline.render();
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   return {
@@ -467,6 +522,13 @@ export function createCircuitRenderer(
       geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
       programs: renderer.info.programs?.length ?? 0,
       activeSkidMarks: skidSystem.getActiveSegmentCount(), skidCapacity: skidSystem.capacity,
+      activeParticles: particleSystem.getActiveParticleCount(),
+      bloomEnabled: bloomPipeline !== null,
     }),
+    dispose: () => {
+      bloomPipeline?.dispose();
+      bloomPipeline = null;
+      particleSystem.dispose();
+    },
   };
 }

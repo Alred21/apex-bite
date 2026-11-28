@@ -3,6 +3,7 @@ import { attachGltfDriver, createSeatedDriver } from './driver';
 import { KART_WHEEL_GEOMETRY } from '../simulation/kart-parameters';
 import type { SessionSnapshot } from '../simulation/types';
 import { cloneAssetSceneWithUniqueMaterials, type RendererAssets } from './assets';
+import { createContactAoTexture } from './environment';
 import {
   ackermannSteeringAngles,
   LOWER_STEERING_COLUMN_AXIS_BACK,
@@ -46,6 +47,10 @@ const THROTTLE_PIVOT_POS = new THREE.Vector3(
   OTL_RIG_CONFIG.pedalPivot[1],
   OTL_RIG_CONFIG.pedalPivot[2],
 );
+
+export interface KartRigOptions {
+  isGhost?: boolean;
+}
 
 export interface KartRig {
   root: THREE.Group;
@@ -116,22 +121,101 @@ function updateBrakeLedMaterial(
   ledMat: THREE.MeshStandardMaterial | null,
   kart: SessionSnapshot['kart'],
   elapsedSeconds: number,
+  isGhost: boolean,
 ): void {
   if (!ledMat) return;
+  if (isGhost) {
+    ledMat.emissiveIntensity = Math.min(ledMat.emissiveIntensity, 0.15);
+    return;
+  }
   if (kart.driveDirection === 'Reverse') {
     const pulse = 0.5 + 0.5 * Math.sin(elapsedSeconds * 10);
     ledMat.color.setHex(0xd97706);
     ledMat.emissive.setHex(0xffa010);
-    ledMat.emissiveIntensity = 0.8 + pulse * 2.2;
+    ledMat.emissiveIntensity = 1.6 + pulse * 1.4;
   } else if (kart.brakeInput > 0.05) {
     ledMat.color.setHex(0xdc2626);
     ledMat.emissive.setHex(0xff1810);
-    ledMat.emissiveIntensity = 1.2 + kart.brakeInput * 2.4;
+    ledMat.emissiveIntensity = 1.6 + kart.brakeInput * 1.8;
   } else {
     ledMat.color.setHex(0x6b0b0b);
     ledMat.emissive.setHex(0x550808);
-    ledMat.emissiveIntensity = 0.35;
+    ledMat.emissiveIntensity = 0.22;
   }
+}
+
+interface ContactAoSet {
+  updateFrontSteering(steerAngleRad: number): void;
+}
+
+function createContactAoMesh(
+  name: string,
+  widthX: number,
+  depthZ: number,
+  y: number,
+  renderOrder: number,
+  material: THREE.MeshBasicMaterial,
+): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(widthX, depthZ);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = name;
+  mesh.position.y = y;
+  mesh.renderOrder = renderOrder;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+function createContactAoSet(root: THREE.Group): ContactAoSet {
+  const aoTexture = createContactAoTexture();
+  const makeMat = (opacity: number): THREE.MeshBasicMaterial =>
+    new THREE.MeshBasicMaterial({
+      color: 0x05070a,
+      map: aoTexture,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+  const chassis = createContactAoMesh('Kart_Contact_AO_Chassis', 1.44, 0.78, 0.013, 1, makeMat(0.42));
+  const frontMat = makeMat(0.50);
+  const rearMat = makeMat(0.50);
+
+  const fl = createContactAoMesh('Kart_Contact_AO_FL', 0.26, 0.15, 0.015, 2, frontMat);
+  const fr = createContactAoMesh('Kart_Contact_AO_FR', 0.26, 0.15, 0.015, 2, frontMat);
+  const rl = createContactAoMesh('Kart_Contact_AO_RL', 0.28, 0.18, 0.015, 2, rearMat);
+  const rr = createContactAoMesh('Kart_Contact_AO_RR', 0.28, 0.18, 0.015, 2, rearMat);
+
+  rl.position.set(REAR_AXLE, 0.015, -REAR_TRACK_HALF);
+  rr.position.set(REAR_AXLE, 0.015, REAR_TRACK_HALF);
+  root.add(chassis, fl, fr, rl, rr);
+
+  function updateFrontSteering(steerAngleRad: number): void {
+    const ack = ackermannSteeringAngles(steerAngleRad);
+    const yawL = -ack.leftRad;
+    const yawR = -ack.rightRad;
+
+    fl.position.set(
+      FRONT_AXLE - SPINDLE_STUB_LENGTH_METERS * Math.sin(yawL),
+      0.015,
+      -KINGPIN_HALF_TRACK_METERS - SPINDLE_STUB_LENGTH_METERS * Math.cos(yawL),
+    );
+    fl.rotation.y = yawL;
+
+    fr.position.set(
+      FRONT_AXLE + SPINDLE_STUB_LENGTH_METERS * Math.sin(yawR),
+      0.015,
+      KINGPIN_HALF_TRACK_METERS + SPINDLE_STUB_LENGTH_METERS * Math.cos(yawR),
+    );
+    fr.rotation.y = yawR;
+  }
+
+  updateFrontSteering(0);
+  return { updateFrontSteering };
 }
 
 function orientLinkBetween(
@@ -156,6 +240,7 @@ function upgradeGltfMaterials(
   assets: RendererAssets,
   dashMaterial: THREE.MeshBasicMaterial,
   beltTexture: THREE.CanvasTexture | null,
+  isGhost: boolean,
 ): {
   brakeLedMat: THREE.MeshStandardMaterial | null;
   suitMat: THREE.Material;
@@ -179,7 +264,7 @@ function upgradeGltfMaterials(
 
   visualRoot.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
-    obj.castShadow = obj.receiveShadow = true;
+    obj.castShadow = obj.receiveShadow = !isGhost;
 
     if (obj.name.endsWith('_Tire')) {
       tireMeshes.push(obj);
@@ -241,15 +326,27 @@ function upgradeGltfMaterials(
             roughnessMap: oldMat.roughnessMap,
             roughness: oldMat.roughness,
             metalness: oldMat.metalness,
-            clearcoat: 0.9,
-            clearcoatRoughness: mName === 'Helmet_Iridium_Visor' ? 0.04 : 0.07,
+            clearcoat: 0.92,
+            clearcoatRoughness: mName === 'Helmet_Iridium_Visor' ? 0.03 : 0.06,
+            envMapIntensity: 1.25,
+          });
+        } else if (mName === 'Molded_Carbon') {
+          const map = oldMat.map ?? getGltfTex('kart-carbon-albedo');
+          const normalMap = oldMat.normalMap ?? getGltfTex('kart-carbon-normal');
+          const roughnessMap = oldMat.roughnessMap ?? getGltfTex('kart-carbon-roughness');
+          resolved = new THREE.MeshPhysicalMaterial({
+            name: mName,
+            color: oldMat.color.clone(),
+            map,
+            normalMap,
+            roughnessMap,
+            roughness: oldMat.roughness,
+            metalness: oldMat.metalness,
+            clearcoat: 0.42,
+            clearcoatRoughness: 0.18,
           });
         } else {
-          if (mName === 'Molded_Carbon') {
-            if (!oldMat.map) oldMat.map = getGltfTex('kart-carbon-albedo');
-            if (!oldMat.normalMap) oldMat.normalMap = getGltfTex('kart-carbon-normal');
-            if (!oldMat.roughnessMap) oldMat.roughnessMap = getGltfTex('kart-carbon-roughness');
-          } else if (mName === 'Driver_Suit_Navy') {
+          if (mName === 'Driver_Suit_Navy') {
             if (!oldMat.map) oldMat.map = getGltfTex('suit-fabric-albedo');
             if (!oldMat.normalMap) oldMat.normalMap = getGltfTex('suit-fabric-normal');
             if (!oldMat.roughnessMap) oldMat.roughnessMap = getGltfTex('suit-fabric-roughness');
@@ -259,6 +356,7 @@ function upgradeGltfMaterials(
             if (!oldMat.roughnessMap) oldMat.roughnessMap = getGltfTex('tire-roughness');
           } else if (mName === 'Machined_Alloy' || mName === 'Chromoly_Steel') {
             if (!oldMat.roughnessMap) oldMat.roughnessMap = getGltfTex('metal-alloy-roughness');
+            oldMat.envMapIntensity = 1.35;
           } else if (mName === 'Brake_Fluid_Reservoir') {
             oldMat.transparent = true;
             oldMat.opacity = 0.58;
@@ -268,6 +366,7 @@ function upgradeGltfMaterials(
         }
 
         if (mName === 'Kart_Brake_LED_Lens' && resolved instanceof THREE.MeshStandardMaterial) {
+          resolved.emissiveIntensity = isGhost ? 0.15 : 0.22;
           brakeLedMat = resolved;
         }
         if (mName === 'Driver_Suit_Navy') {
@@ -289,7 +388,7 @@ function upgradeGltfMaterials(
   };
 }
 
-function createGltfKartRig(assets: RendererAssets): KartRig {
+function createGltfKartRig(assets: RendererAssets, isGhost: boolean): KartRig {
   const root = new THREE.Group();
   root.name = 'Electric rental Kart';
   const visualRoot = new THREE.Group();
@@ -306,7 +405,9 @@ function createGltfKartRig(assets: RendererAssets): KartRig {
     assets,
     dash.material,
     beltTexture,
+    isGhost,
   );
+  const contactAo = isGhost ? null : createContactAoSet(root);
 
   const steeringUpper = gltfRoot.getObjectByName('Kart_Steering_Upper');
   const steeringLower = gltfRoot.getObjectByName('Kart_Steering_Lower');
@@ -430,7 +531,8 @@ function createGltfKartRig(assets: RendererAssets): KartRig {
       bumper.scale.set(bumperCompress, 1.0, bumperCompress);
     }
 
-    updateBrakeLedMaterial(brakeLedMat, kart, elapsedSeconds);
+    updateBrakeLedMaterial(brakeLedMat, kart, elapsedSeconds, isGhost);
+    contactAo?.updateFrontSteering(kart.steerAngleRad);
     driver.update(snapshot);
     dash.update(kart.speedKph);
 
@@ -446,7 +548,7 @@ function createGltfKartRig(assets: RendererAssets): KartRig {
  * Lightweight synchronous fallback rig used when `createKartRig()` is called
  * without preloaded GLB assets (e.g. headless Node/Vitest tests).
  */
-function createFallbackKartRig(): KartRig {
+function createFallbackKartRig(isGhost: boolean): KartRig {
   const root = new THREE.Group();
   root.name = 'Electric rental Kart';
   const stationary = new THREE.Group();
@@ -460,7 +562,7 @@ function createFallbackKartRig(): KartRig {
   const brakeLedMat = new THREE.MeshStandardMaterial({
     color: 0x6b0b0b,
     emissive: 0x550808,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: isGhost ? 0.15 : 0.22,
   });
 
   // Envelope-accurate chassis + wraparound Protex bumper + roll hoop (peak y = 0.862 m)
@@ -561,6 +663,15 @@ function createFallbackKartRig(): KartRig {
   root.add(pedalBrake, pedalThrottle);
 
   const driver = createSeatedDriver(root, steeringWheel);
+  const contactAo = isGhost ? null : createContactAoSet(root);
+  if (isGhost) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      }
+    });
+  }
   const tmpDir = new THREE.Vector3();
   let lastElapsed: number | undefined;
   let lastSpeed = 0;
@@ -588,7 +699,8 @@ function createFallbackKartRig(): KartRig {
     }
     for (const w of wheels) w.rotation.z = wheelAngle;
 
-    updateBrakeLedMaterial(brakeLedMat, kart, elapsedSeconds);
+    updateBrakeLedMaterial(brakeLedMat, kart, elapsedSeconds, isGhost);
+    contactAo?.updateFrontSteering(kart.steerAngleRad);
     driver.update(snapshot);
     dash.update(kart.speedKph);
 
@@ -599,9 +711,10 @@ function createFallbackKartRig(): KartRig {
   return { root, update };
 }
 
-export function createKartRig(assets?: RendererAssets): KartRig {
+export function createKartRig(assets?: RendererAssets, options?: KartRigOptions): KartRig {
+  const isGhost = Boolean(options?.isGhost);
   if (assets?.kartGltf) {
-    return createGltfKartRig(assets);
+    return createGltfKartRig(assets, isGhost);
   }
-  return createFallbackKartRig();
+  return createFallbackKartRig(isGhost);
 }

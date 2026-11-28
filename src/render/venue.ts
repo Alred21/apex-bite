@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CircuitData, SessionSnapshot } from '../simulation/types';
 import { createVenueMaterials, type VenueMaterials } from './materials';
 import { cloneAssetSceneWithUniqueMaterials, type RendererAssets } from './assets';
+import { createIndoorArenaEnvironment } from './environment';
 import type { GraphicsQuality } from './graphics';
 import {
   computeArenaLayout,
@@ -102,6 +102,13 @@ function addPropInstances(
 }
 
 function createWallCladdingMaterial(): THREE.MeshStandardMaterial {
+  if (typeof document === 'undefined') {
+    return new THREE.MeshStandardMaterial({
+      color: 0x4f565d,
+      roughness: 0.72,
+      metalness: 0.35,
+    });
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -129,58 +136,62 @@ function createWallCladdingMaterial(): THREE.MeshStandardMaterial {
 
 function createPitApronMesh(layout: ArenaLayout): THREE.Mesh {
   const { pitBay } = layout;
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+  let tex: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
 
-  // Dark sealed epoxy pit apron
-  ctx.fillStyle = '#1f262d';
-  ctx.fillRect(0, 0, 1024, 512);
+    // Dark sealed epoxy pit apron
+    ctx.fillStyle = '#1f262d';
+    ctx.fillRect(0, 0, 1024, 512);
 
-  // Pit lane yellow/white edge safety striping along track-facing side (top edge of canvas)
-  ctx.fillStyle = '#eab308';
-  ctx.fillRect(16, 14, 992, 16);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(16, 36, 992, 6);
+    // Pit lane yellow/white edge safety striping along track-facing side (top edge of canvas)
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(16, 14, 992, 16);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(16, 36, 992, 6);
 
-  // Outer perimeter safety border
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(16, 16, 992, 480);
-
-  // 3 Staging Stalls along the length (X axis)
-  const stallCount = 3;
-  const marginX = 92;
-  const usableW = 1024 - marginX * 2;
-  const stallW = usableW / stallCount;
-  for (let i = 0; i < stallCount; i++) {
-    const sx = marginX + i * stallW;
-    ctx.strokeStyle = 'rgba(241, 245, 249, 0.82)';
+    // Outer perimeter safety border
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
     ctx.lineWidth = 6;
-    ctx.strokeRect(sx + 18, 92, stallW - 36, 286);
+    ctx.strokeRect(16, 16, 992, 480);
 
-    // Crimson entry chevron & stall number
-    ctx.fillStyle = 'rgba(196, 26, 36, 0.85)';
-    ctx.fillRect(sx + 24, 98, stallW - 48, 22);
+    // 3 Staging Stalls along the length (X axis)
+    const stallCount = 3;
+    const marginX = 92;
+    const usableW = 1024 - marginX * 2;
+    const stallW = usableW / stallCount;
+    for (let i = 0; i < stallCount; i++) {
+      const sx = marginX + i * stallW;
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.82)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(sx + 18, 92, stallW - 36, 286);
 
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.75)';
-    ctx.font = 'bold 54px Arial, sans-serif';
+      // Crimson entry chevron & stall number
+      ctx.fillStyle = 'rgba(196, 26, 36, 0.85)';
+      ctx.fillRect(sx + 24, 98, stallW - 48, 22);
+
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.75)';
+      ctx.font = 'bold 54px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`0${i + 1}`, sx + stallW * 0.5, 325);
+    }
+
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+    ctx.font = 'bold 28px Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`0${i + 1}`, sx + stallW * 0.5, 325);
+    ctx.fillText('OTL STAGING & CHARGING BAY', 512, 444);
+
+    tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
   }
 
-  ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-  ctx.font = 'bold 28px Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('OTL STAGING & CHARGING BAY', 512, 444);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-
   const mat = new THREE.MeshStandardMaterial({
+    color: tex ? 0xffffff : 0x1f262d,
     map: tex,
     roughness: 0.62,
     metalness: 0.04,
@@ -205,33 +216,37 @@ function createWallBannerMesh(banner: WallBannerPlacement): THREE.Group {
   group.position.set(banner.x, banner.y, banner.z);
   group.rotation.y = banner.rotY;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#14181c';
-  ctx.fillRect(0, 0, 1024, 256);
-  ctx.fillStyle = '#e33439';
-  ctx.fillRect(28, 36, 14, 184);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'italic bold 102px Arial, sans-serif';
-  ctx.fillText('APEX BITE', 70, 146);
-  ctx.fillStyle = '#b6c2cc';
-  ctx.font = 'bold 26px Arial, sans-serif';
-  ctx.fillText(banner.subtitle, 74, 200);
+  let map: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#14181c';
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.fillStyle = '#e33439';
+    ctx.fillRect(28, 36, 14, 184);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'italic bold 102px Arial, sans-serif';
+    ctx.fillText('APEX BITE', 70, 146);
+    ctx.fillStyle = '#b6c2cc';
+    ctx.font = 'bold 26px Arial, sans-serif';
+    ctx.fillText(banner.subtitle, 74, 200);
 
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
+    map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+  }
 
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(banner.width, banner.height),
     new THREE.MeshStandardMaterial({
+      color: map ? 0xffffff : 0x14181c,
       map,
       roughness: 0.55,
       emissiveMap: map,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.34,
+      emissive: map ? 0xffffff : 0x000000,
+      emissiveIntensity: map ? 0.34 : 0,
     }),
   );
   const frame = new THREE.Mesh(
@@ -246,6 +261,14 @@ function createWallBannerMesh(banner: WallBannerPlacement): THREE.Group {
 function createScoreboardController(targetMesh: THREE.Mesh): {
   update(data: ScoreboardDisplayData): void;
 } {
+  if (typeof document === 'undefined') {
+    targetMesh.material = new THREE.MeshStandardMaterial({
+      color: 0x0a0f14,
+      roughness: 0.25,
+      metalness: 0.05,
+    });
+    return { update: () => {} };
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 192;
@@ -409,21 +432,17 @@ export function createIndoorVenue(
   const layout = computeArenaLayout(circuit);
   const { bounds } = layout;
 
-  scene.background = new THREE.Color(0x20252a);
-  scene.fog = new THREE.Fog(0x252b30, 65, 165);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  scene.background = new THREE.Color(0x161b22);
+  scene.fog = new THREE.Fog(0x1d232b, 65, 165);
+  if (renderer.shadowMap) {
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const environment = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(environment, 0.06).texture;
-  scene.environmentIntensity = 0.38;
-  environment.dispose();
-  pmrem.dispose();
+  scene.environment = createIndoorArenaEnvironment(renderer);
+  scene.environmentIntensity = 0.78;
 
-  scene.add(new THREE.HemisphereLight(0xe0efff, 0x505350, 1.5));
-  const keyLight = new THREE.DirectionalLight(0xfff2db, 2.1);
+  scene.add(new THREE.HemisphereLight(0xd6e8ff, 0x2b3038, 1.15));
+  const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.35);
   keyLight.position.set(10, 15, 3);
   keyLight.castShadow = true;
   Object.assign(keyLight.shadow.camera, {
@@ -543,6 +562,15 @@ export function createIndoorVenue(
   const propsScene = assets?.venuePropsGltf?.scene ?? null;
   const highBayProto = propsScene?.getObjectByName('Arena_HighBay_Lamp') ?? null;
   if (highBayProto) {
+    highBayProto.traverse((child) => {
+      if (
+        child instanceof THREE.Mesh &&
+        child.name === 'HighBay_Diffuser' &&
+        child.material instanceof THREE.MeshStandardMaterial
+      ) {
+        child.material.emissiveIntensity = Math.max(child.material.emissiveIntensity, 2.4);
+      }
+    });
     const lampTransforms = layout.highBayLamps.map((l) => makeTransformMatrix(l.x, l.y, l.z));
     addPropInstances(highBayProto, lampTransforms, shellGroup, {
       castShadow: false,
@@ -903,7 +931,8 @@ export function createIndoorVenue(
       if (!podSpec || !mat) continue;
       mat.color.setHex(podSpec.colorHex);
       mat.emissive.setHex(podSpec.emissiveHex);
-      mat.emissiveIntensity = podSpec.intensity;
+      mat.emissiveIntensity =
+        podSpec.intensity >= 0.9 ? Math.max(1.35, podSpec.intensity) : podSpec.intensity;
     }
 
     if (scoreboardController) {
@@ -915,7 +944,7 @@ export function createIndoorVenue(
       const pulse = 0.5 + 0.5 * Math.sin(t * 10.0);
       marshalLedMat.color.setHex(0xdc2626);
       marshalLedMat.emissive.setHex(0xff2020);
-      marshalLedMat.emissiveIntensity = 0.9 + pulse * 1.9;
+      marshalLedMat.emissiveIntensity = 1.35 + pulse * 1.45;
     } else if (marshalState === 'YellowFlash') {
       const flashOn = Math.sin(t * 14.0) > 0;
       marshalLedMat.color.setHex(0xeab308);

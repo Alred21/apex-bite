@@ -65,7 +65,7 @@ function createProceduralFallbackMaps(): {
 }
 
 function attachTrackSurfaceShader(material: THREE.MeshPhysicalMaterial): void {
-  material.customProgramCacheKey = () => 'apex-track-surface-v1';
+  material.customProgramCacheKey = () => 'apex-track-surface-v2';
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -105,8 +105,19 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.85, 0.81), edgeStripe * 0.
 float grooveRough = clamp(vTrackSurface.x, 0.0, 1.0);
 float edgeRoughMeters = vTrackSurface.y;
 float edgeStripeRough = smoothstep(0.155, 0.168, edgeRoughMeters) * (1.0 - smoothstep(0.248, 0.262, edgeRoughMeters));
-roughnessFactor = mix(roughnessFactor, max(0.22, roughnessFactor * 0.46), grooveRough);
+roughnessFactor = mix(roughnessFactor, max(0.18, roughnessFactor * 0.42), grooveRough);
 roughnessFactor = mix(roughnessFactor, 0.74, edgeStripeRough * 0.8);`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+float grooveClearcoat = clamp(vTrackSurface.x, 0.0, 1.0);
+float edgeClearcoatMeters = vTrackSurface.y;
+float edgeStripeClearcoat = smoothstep(0.155, 0.168, edgeClearcoatMeters) * (1.0 - smoothstep(0.248, 0.262, edgeClearcoatMeters));
+material.clearcoat = clamp(material.clearcoat + grooveClearcoat * 0.28 - edgeStripeClearcoat * 0.22, 0.04, 0.72);
+material.clearcoatRoughness = clamp(mix(material.clearcoatRoughness, max(0.12, material.clearcoatRoughness * 0.52), grooveClearcoat) + edgeStripeClearcoat * 0.30, 0.08, 0.90);
+#endif`,
       );
   };
 }
@@ -147,7 +158,11 @@ export function createVenueMaterials(assets?: RendererAssets): VenueMaterials {
       };
 
   const pavement = new THREE.MeshPhysicalMaterial(pavementParams);
-  const trackSurface = new THREE.MeshPhysicalMaterial(pavementParams);
+  const trackSurface = new THREE.MeshPhysicalMaterial({
+    ...pavementParams,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.34,
+  });
   attachTrackSurfaceShader(trackSurface);
 
   const infield = new THREE.MeshPhysicalMaterial(
@@ -158,8 +173,8 @@ export function createVenueMaterials(assets?: RendererAssets): VenueMaterials {
           roughnessMap: textures.infieldConcreteRoughness ?? null,
           roughness: textures.infieldConcreteRoughness ? 1.0 : 0.48,
           metalness: 0,
-          clearcoat: 0.24,
-          clearcoatRoughness: 0.36,
+          clearcoat: 0.32,
+          clearcoatRoughness: 0.30,
         }
       : {
           color: 0x168ec9,
@@ -168,8 +183,8 @@ export function createVenueMaterials(assets?: RendererAssets): VenueMaterials {
           bumpScale: 0.006,
           roughness: 0.61,
           metalness: 0,
-          clearcoat: 0.2,
-          clearcoatRoughness: 0.4,
+          clearcoat: 0.32,
+          clearcoatRoughness: 0.30,
         },
   );
 
@@ -182,8 +197,8 @@ export function createVenueMaterials(assets?: RendererAssets): VenueMaterials {
     roughnessMap: barrierRough,
     roughness: barrierRough ? 1.0 : 0.56,
     metalness: 0,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.48,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.42,
   });
 
   const whiteBarrier = new THREE.MeshPhysicalMaterial({
@@ -192,8 +207,8 @@ export function createVenueMaterials(assets?: RendererAssets): VenueMaterials {
     roughnessMap: barrierRough,
     roughness: barrierRough ? 1.0 : 0.62,
     metalness: 0,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.48,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.42,
   });
 
   const rubber = new THREE.MeshStandardMaterial({

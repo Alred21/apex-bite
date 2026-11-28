@@ -1,8 +1,8 @@
 import type { KeyboardInputState } from '../simulation/types';
 
-type Shortcut = 'camera' | 'line' | 'ghost' | 'mode' | 'reset';
+type Shortcut = 'camera' | 'line' | 'ghost' | 'mode' | 'reset' | 'hud';
 const shortcuts: Record<string, Shortcut> = {
-  KeyC: 'camera', KeyV: 'camera', KeyL: 'line', KeyG: 'ghost', KeyM: 'mode', KeyR: 'reset',
+  KeyC: 'camera', KeyV: 'camera', KeyL: 'line', KeyG: 'ghost', KeyM: 'mode', KeyR: 'reset', KeyH: 'hud',
 };
 export type DrivingAction = 'accelerator' | 'brake' | 'left' | 'right';
 export type DrivingBindings = Record<DrivingAction, string[]>;

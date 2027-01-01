@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "bounds": {
+    "x": 1126,
+    "y": 747.515625,
+    "width": 300,
+    "height": 142.484375
+  },
+  "shortBounds": {
+    "x": 966,
+    "y": 634,
+    "width": 300,
+    "height": 156
+  },
+  "chase": {
+    "x": 319.875,
+    "y": 718.40625,
+    "width": 640.25,
+    "height": 71.59375
+  },
+  "errors": []
+}

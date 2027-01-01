@@ -1,171 +1,210 @@
 import * as THREE from 'three';
 import type { SessionSnapshot } from '../simulation/types';
 import {
-  DRIVERFIXED_BATCHES,
-  DRIVERHEAD_BATCHES,
-  GLOVELEFT_BATCHES,
-  GLOVERIGHT_BATCHES,
+  computeDriverHeadYawRad,
+  computeDriverTorsoLeanRad,
+  createDriverArmPoseScratch,
+  createDriverLegPoseScratch,
   OTL_RIG_CONFIG,
-} from './otl-superleggero-meshes';
-import { addBlenderBatches } from './blender-batches';
+  solveDriverArmPoseInto,
+  solveDriverLegPoseInto,
+} from './kinematics';
 
-// Reclined seated driver (~35° backrest angle, helmet crown y ≈ 0.82 m below the
-// 0.86 m OTL Superleggero roll hoop), authored in Blender via tools/build-kart-model.py.
-const SIDES = 20;
-const SLEEVE_RINGS = 15;
-
-/** Two-link arm solve from reclined shoulder to rotating F1 steering yoke grip. */
-function elbowFor(shoulder: THREE.Vector3, wrist: THREE.Vector3, side: number): THREE.Vector3 {
-  const axis = wrist.clone().sub(shoulder);
-  const distance = axis.length();
-  axis.normalize();
-  const upper = 0.265;
-  const lower = 0.255;
-  const along = Math.max(
-    0,
-    Math.min(distance, (upper * upper - lower * lower + distance * distance) / (2 * distance)),
-  );
-  const bend = new THREE.Vector3(-0.06, -0.25, side * 0.96);
-  bend.addScaledVector(axis, -bend.dot(axis)).normalize();
-  const elbow = shoulder
-    .clone()
-    .addScaledVector(axis, along)
-    .addScaledVector(bend, Math.sqrt(Math.max(0, upper * upper - along * along)));
-  elbow.y = Math.max(elbow.y, 0.355);
-  elbow.z = side * Math.min(Math.abs(elbow.z), 0.185);
-  return elbow;
+export interface GltfDriverNodes {
+  torso?: THREE.Object3D;
+  neckPivot?: THREE.Object3D;
+  head?: THREE.Object3D;
+  upperArmL?: THREE.Object3D;
+  upperArmR?: THREE.Object3D;
+  forearmL?: THREE.Object3D;
+  forearmR?: THREE.Object3D;
+  gloveL?: THREE.Object3D;
+  gloveR?: THREE.Object3D;
+  thighL?: THREE.Object3D;
+  thighR?: THREE.Object3D;
+  shinL?: THREE.Object3D;
+  shinR?: THREE.Object3D;
+  bootL?: THREE.Object3D;
+  bootR?: THREE.Object3D;
 }
 
-function sleeveGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new THREE.BufferAttribute(new Float32Array(SLEEVE_RINGS * (SIDES + 1) * 3), 3),
-  );
-  const indices: number[] = [];
-  const uvs: number[] = [];
-  for (let r = 0; r < SLEEVE_RINGS; r++) {
-    for (let j = 0; j <= SIDES; j++) {
-      uvs.push(j / SIDES, r / (SLEEVE_RINGS - 1));
-    }
-  }
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  for (let r = 1; r < SLEEVE_RINGS; r++) {
-    for (let j = 0; j < SIDES; j++) {
-      const a = r * (SIDES + 1) + j;
-      const b = a - SIDES - 1;
-      indices.push(a, b, b + 1, a, b + 1, a + 1);
-    }
-  }
-  geometry.setIndex(indices);
-  return geometry;
-}
+const tmpX = new THREE.Vector3();
+const tmpY = new THREE.Vector3();
+const tmpZ = new THREE.Vector3();
+const tmpMat = new THREE.Matrix4();
 
-function poseSleeve(
-  geometry: THREE.BufferGeometry,
-  shoulder: THREE.Vector3,
-  elbow: THREE.Vector3,
-  wrist: THREE.Vector3,
+/**
+ * Aligns a bone mesh authored along local `+Z` (with `+Y` facing `poleDir`)
+ * cleanly from `start` to `end` without any scaling or tube kinking.
+ */
+function orientLimbSegment(
+  node: THREE.Object3D | undefined,
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  poleDir: THREE.Vector3,
 ): void {
-  const curve = new THREE.CatmullRomCurve3([shoulder, elbow, wrist]);
-  const positions = geometry.getAttribute('position');
-  for (let r = 0; r < SLEEVE_RINGS; r++) {
-    const t = r / (SLEEVE_RINGS - 1);
-    const center = curve.getPoint(t);
-    const tangent = curve.getTangent(t);
-    const side = new THREE.Vector3(0, 0, 1).cross(tangent).normalize();
-    const normal = tangent.clone().cross(side).normalize();
-    const radius =
-      (t < 0.5 ? 0.052 - t * 0.018 : 0.043 - (t - 0.5) * 0.030) +
-      0.002 * Math.sin(t * Math.PI * 10) * Math.exp(-Math.pow((t - 0.65) / 0.25, 2));
-    for (let j = 0; j <= SIDES; j++) {
-      const angle = (j / SIDES) * Math.PI * 2;
-      const p = center
-        .clone()
-        .addScaledVector(side, Math.cos(angle) * radius)
-        .addScaledVector(normal, Math.sin(angle) * radius);
-      positions.setXYZ(r * (SIDES + 1) + j, p.x, p.y, p.z);
-    }
+  if (!node) return;
+  node.position.copy(start);
+  tmpZ.copy(end).sub(start);
+  const len = tmpZ.length();
+  if (len > 1e-6) {
+    tmpZ.divideScalar(len);
+  } else {
+    tmpZ.set(0, 0, 1);
   }
-  positions.needsUpdate = true;
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
+  tmpX.copy(poleDir).cross(tmpZ);
+  if (tmpX.lengthSq() < 1e-8) {
+    tmpX.set(1, 0, 0);
+  } else {
+    tmpX.normalize();
+  }
+  tmpY.copy(tmpZ).cross(tmpX).normalize();
+  tmpMat.makeBasis(tmpX, tmpY, tmpZ);
+  node.quaternion.setFromRotationMatrix(tmpMat);
+  node.scale.set(1, 1, 1);
 }
 
-function fabricTexture(): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const context = canvas.getContext('2d')!;
-  for (let y = 0; y < 128; y++) {
-    for (let x = 0; x < 128; x++) {
-      const shade = 185 + ((x * 13 + y * 7) % 17) + ((x + y) % 3 === 0 ? 18 : 0);
-      context.fillStyle = `rgb(${shade},${shade},${shade})`;
-      context.fillRect(x, y, 1, 1);
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(6, 4);
-  return texture;
+/**
+ * Wires the sculpted GLB driver hierarchy (lateral-G torso lean, look-to-apex
+ * neck yaw, 2-bone IK arms locked to F1 wheel grips, and 2-bone IK legs/boots
+ * tracking live brake & throttle pedals) onto the cloned Kart GLTF scene.
+ */
+export function attachGltfDriver(nodes: GltfDriverNodes): { update(snapshot: SessionSnapshot): void } {
+  let lastSteer = Number.NaN;
+  let lastWheel = Number.NaN;
+  let lastLatAccel = Number.NaN;
+  let lastBrake = Number.NaN;
+  let lastThrottle = Number.NaN;
+  const armLScratch = createDriverArmPoseScratch();
+  const armRScratch = createDriverArmPoseScratch();
+  const legLScratch = createDriverLegPoseScratch();
+  const legRScratch = createDriverLegPoseScratch();
+
+  return {
+    update(snapshot: SessionSnapshot) {
+      const { kart, camera } = snapshot;
+      if (nodes.head) {
+        nodes.head.visible = camera.mode !== 'Helmet Cam';
+      }
+
+      const torsoLeanRad = computeDriverTorsoLeanRad(kart.lateralAccelMps2);
+      if (nodes.torso && lastLatAccel !== kart.lateralAccelMps2) {
+        nodes.torso.rotation.x = torsoLeanRad;
+      }
+
+      if (nodes.neckPivot && lastSteer !== kart.steerAngleRad) {
+        nodes.neckPivot.rotation.y = computeDriverHeadYawRad(kart.steerAngleRad);
+        lastSteer = kart.steerAngleRad;
+      }
+
+      if (lastWheel !== kart.steeringWheelAngleRad || lastLatAccel !== kart.lateralAccelMps2) {
+        const armL = solveDriverArmPoseInto(-1, kart.steeringWheelAngleRad, torsoLeanRad, armLScratch);
+        const armR = solveDriverArmPoseInto(1, kart.steeringWheelAngleRad, torsoLeanRad, armRScratch);
+        orientLimbSegment(nodes.upperArmL, armL.shoulder, armL.elbow, armL.pole);
+        orientLimbSegment(nodes.forearmL, armL.elbow, armL.wrist, armL.pole);
+        orientLimbSegment(nodes.upperArmR, armR.shoulder, armR.elbow, armR.pole);
+        orientLimbSegment(nodes.forearmR, armR.elbow, armR.wrist, armR.pole);
+        lastWheel = kart.steeringWheelAngleRad;
+      }
+
+      if (
+        lastBrake !== kart.brakeInput ||
+        lastThrottle !== kart.throttleInput ||
+        lastLatAccel !== kart.lateralAccelMps2
+      ) {
+        const legL = solveDriverLegPoseInto(-1, kart.brakeInput, torsoLeanRad, legLScratch);
+        const legR = solveDriverLegPoseInto(1, kart.throttleInput, torsoLeanRad, legRScratch);
+        orientLimbSegment(nodes.thighL, legL.hip, legL.knee, legL.pole);
+        orientLimbSegment(nodes.shinL, legL.knee, legL.ankle, legL.pole);
+        if (nodes.bootL) {
+          nodes.bootL.position.copy(legL.ankle);
+          nodes.bootL.rotation.set(0, 0, legL.bootPitchRad);
+        }
+        orientLimbSegment(nodes.thighR, legR.hip, legR.knee, legR.pole);
+        orientLimbSegment(nodes.shinR, legR.knee, legR.ankle, legR.pole);
+        if (nodes.bootR) {
+          nodes.bootR.position.copy(legR.ankle);
+          nodes.bootR.rotation.set(0, 0, legR.bootPitchRad);
+        }
+        lastBrake = kart.brakeInput;
+        lastThrottle = kart.throttleInput;
+      }
+
+      lastLatAccel = kart.lateralAccelMps2;
+    },
+  };
 }
 
+function makeBoneCapsule(length: number, radiusStart: number, radiusEnd: number, material: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const geo = new THREE.CylinderGeometry(radiusEnd, radiusStart, length, 8);
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, 0, length * 0.5);
+  const mesh = new THREE.Mesh(geo, material);
+  g.add(mesh);
+  return g;
+}
+
+/**
+ * Lightweight synchronous fallback driver rig used only when `createKartRig()`
+ * is called without preloaded GLB assets (e.g. headless Node/Vitest tests).
+ */
 export function createSeatedDriver(root: THREE.Group, steeringWheel: THREE.Group) {
   const driver = new THREE.Group();
   driver.name = 'Seated helmeted driver';
   root.add(driver);
-  const fixed = new THREE.Group();
-  driver.add(fixed);
+
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x1c2630, roughness: 0.88 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xe6e9e6, metalness: 0.06, roughness: 0.24 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x182634, metalness: 0.65, roughness: 0.14 });
+
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(...OTL_RIG_CONFIG.driverHipPivot);
+  driver.add(torsoPivot);
+
+  const torsoMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.32, 4, 10), suitMat);
+  torsoMesh.position.set(-0.05, 0.135, 0);
+  torsoMesh.rotation.z = 0.52;
+  torsoPivot.add(torsoMesh);
+
+  const neckPivot = new THREE.Group();
+  neckPivot.position.set(
+    OTL_RIG_CONFIG.driverNeckPivot[0] - OTL_RIG_CONFIG.driverHipPivot[0],
+    OTL_RIG_CONFIG.driverNeckPivot[1] - OTL_RIG_CONFIG.driverHipPivot[1],
+    0,
+  );
+  torsoPivot.add(neckPivot);
+
   const head = new THREE.Group();
   head.name = 'Helmet and neck';
-  driver.add(head);
+  neckPivot.add(head);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), helmetMat);
+  helmet.position.set(0.006, 0.12, 0);
+  head.add(helmet);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.18), visorMat);
+  visor.position.set(0.105, 0.122, 0);
+  head.add(visor);
 
-  const fabric = fabricTexture();
-  const materials: Record<string, THREE.Material> = {
-    suit: new THREE.MeshStandardMaterial({
-      color: 0x22303c,
-      roughness: 0.9,
-      bumpMap: fabric,
-      bumpScale: 0.00018,
-    }),
-    panel: new THREE.MeshStandardMaterial({
-      color: 0x566068,
-      roughness: 0.88,
-      bumpMap: fabric,
-      bumpScale: 0.00012,
-    }),
-    trim: new THREE.MeshStandardMaterial({ color: 0xc91e24, roughness: 0.62 }),
-    harness: new THREE.MeshStandardMaterial({ color: 0xc8151d, roughness: 0.68 }),
-    alloy: new THREE.MeshStandardMaterial({ color: 0xa4acb4, metalness: 0.88, roughness: 0.24 }),
-    black: new THREE.MeshStandardMaterial({ color: 0x15191d, roughness: 0.68 }),
-    glovePad: new THREE.MeshStandardMaterial({
-      color: 0x343c43,
-      roughness: 0.82,
-      bumpMap: fabric,
-      bumpScale: 0.00012,
-    }),
-    helmet: new THREE.MeshStandardMaterial({
-      color: 0xe6e9e6,
-      metalness: 0.06,
-      roughness: 0.24,
-    }),
-    visor: new THREE.MeshStandardMaterial({
-      color: 0x182634,
-      metalness: 0.65,
-      roughness: 0.14,
-    }),
-  };
+  const upperArmL = makeBoneCapsule(OTL_RIG_CONFIG.driverUpperArmLength, 0.04, 0.035, suitMat);
+  const forearmL = makeBoneCapsule(OTL_RIG_CONFIG.driverForearmLength, 0.035, 0.026, suitMat);
+  const upperArmR = makeBoneCapsule(OTL_RIG_CONFIG.driverUpperArmLength, 0.04, 0.035, suitMat);
+  const forearmR = makeBoneCapsule(OTL_RIG_CONFIG.driverForearmLength, 0.035, 0.026, suitMat);
+  const thighL = makeBoneCapsule(OTL_RIG_CONFIG.driverThighLength, 0.052, 0.042, suitMat);
+  const shinL = makeBoneCapsule(OTL_RIG_CONFIG.driverShinLength, 0.04, 0.03, suitMat);
+  const thighR = makeBoneCapsule(OTL_RIG_CONFIG.driverThighLength, 0.052, 0.042, suitMat);
+  const shinR = makeBoneCapsule(OTL_RIG_CONFIG.driverShinLength, 0.04, 0.03, suitMat);
 
-  addBlenderBatches(DRIVERFIXED_BATCHES, materials, fixed, 'suit');
-  addBlenderBatches(DRIVERHEAD_BATCHES, materials, head, 'suit');
+  const bootL = new THREE.Group();
+  const bootR = new THREE.Group();
+  for (const boot of [bootL, bootR]) {
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.052), visorMat);
+    shoe.position.set(0.015, -0.015, 0);
+    boot.add(shoe);
+  }
 
-  const arms = ([-1, 1] as const).map((side) => {
-    const geometry = sleeveGeometry();
-    const sleeveMesh = new THREE.Mesh(geometry, materials.suit);
-    sleeveMesh.name = side < 0 ? 'Left arm sleeve' : 'Right arm sleeve';
-    sleeveMesh.castShadow = sleeveMesh.receiveShadow = true;
-    driver.add(sleeveMesh);
+  driver.add(upperArmL, forearmL, upperArmR, forearmR, thighL, shinL, thighR, shinR, bootL, bootR);
 
+  for (const side of [-1, 1] as const) {
     const glove = new THREE.Group();
     glove.name = side < 0 ? 'Left hand grip' : 'Right hand grip';
     steeringWheel.add(glove);
@@ -174,31 +213,22 @@ export function createSeatedDriver(root: THREE.Group, steeringWheel: THREE.Group
       OTL_RIG_CONFIG.gloveGripOffset[1],
       side * OTL_RIG_CONFIG.gloveGripOffset[2],
     );
-    addBlenderBatches(side < 0 ? GLOVELEFT_BATCHES : GLOVERIGHT_BATCHES, materials, glove, 'suit');
-
-    return {
-      side,
-      geometry,
-      glove,
-      shoulder: new THREE.Vector3(
-        OTL_RIG_CONFIG.driverShoulder[0],
-        OTL_RIG_CONFIG.driverShoulder[1],
-        side * OTL_RIG_CONFIG.driverShoulder[2],
-      ),
-    };
-  });
-
-  let lastSteering = Number.NaN;
-  const wristLocal = new THREE.Vector3(...OTL_RIG_CONFIG.gloveWristLocal);
-  function update(snapshot: SessionSnapshot) {
-    head.visible = snapshot.camera.mode !== 'Helmet Cam';
-    if (lastSteering === snapshot.kart.steeringWheelAngleRad) return;
-    lastSteering = snapshot.kart.steeringWheelAngleRad;
-    root.updateWorldMatrix(true, true);
-    for (const arm of arms) {
-      const wrist = root.worldToLocal(arm.glove.localToWorld(wristLocal.clone()));
-      poseSleeve(arm.geometry, arm.shoulder, elbowFor(arm.shoulder, wrist, arm.side), wrist);
-    }
+    glove.add(new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), visorMat));
   }
-  return { update };
+
+  return attachGltfDriver({
+    torso: torsoPivot,
+    neckPivot,
+    head,
+    upperArmL,
+    upperArmR,
+    forearmL,
+    forearmR,
+    thighL,
+    thighR,
+    shinL,
+    shinR,
+    bootL,
+    bootR,
+  });
 }

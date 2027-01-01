@@ -1,49 +1,28 @@
 # Indoor venue and graphics
 
-The warehouse shell, beams, light housings, pavement aggregate and rubber scuffs, plastic Barrier wear, wall paint, and Apex Bite signage are original procedural artwork created for this project. Geometry uses the existing Circuit samples and leaves simulation dimensions, Turns, physics, and recorded timing unchanged. Blue painted infield, red/white Barriers, grid markings, and numbered Turns remain recognizable. The surrounding building is an authored indoor setting, not a surveyed reconstruction of the Toronto venue.
+Iteration 6 upgrades the K1 Speed Toronto indoor Circuit venue with UV-mapped `.glb` prop geometry, locally baked `1024 × 1024` PBR texture maps, seamless spline-mitered Protex HDPE Barriers, continuous dual rear-tire skid ribbons, an enclosed arena shell (start/finish steel truss gantry with live five-pod LED light tree and timing scoreboard, three-bay pit/staging apron with charging stanchions and parked driverless Karts, spectator mezzanine with safety glass, roof trusses, HVAC ducts, corner tire stacks, infield drain grates, and live Turn 1/3/8/10 LED corner marshal panels), custom HDR indoor-arena image-based lighting (`createIndoorArenaEnvironment` in `src/render/environment.ts`, replacing `RoomEnvironment`), clearcoat PBR surfaces, grounded contact ambient occlusion decals across all quality tiers, and `High`-tier selective HDR bloom + pooled rubber scrub / Barrier graze particles (`src/render/effects.ts`).
 
-Three.js `RoomEnvironment` supplies a small prefiltered indoor reflection environment. Three.js is MIT licensed, copyright © 2010–2025 three.js authors; its full license is shipped in `public/licenses/three.txt`. System Arial supplies locally rasterized signage; no font files are redistributed. No third-party visual asset downloads, paid assets, photographic textures, or external runtime requests are used.
+All arena structures, props, and Barriers remain strictly outside the drivable Circuit corridor and leave `kart-v2` simulation dimensions, Turn geometry, Barrier collision chords, physics, and recorded timing completely unchanged. No third-party CDN or external runtime requests are made.
 
 ## Quality choices
 
-| Setting | Drawing-buffer pixel-ratio cap | Dynamic shadows |
-| --- | ---: | --- |
-| Performance | 1 | Off |
-| Balanced (default) | 1.25 | 1024 × 1024 |
-| High | 2 | 2048 × 2048 |
+| Setting | Pixel-ratio cap | Dynamic shadows | Decorative props & particles | Post-processing |
+| --- | ---: | --- | --- | --- |
+| Performance | 1 | Off | Hidden / disabled (contact AO kept) | None |
+| Balanced (default) | 1.25 | 1024 × 1024 | Enabled (`128`-particle pool) | None |
+| High | 2 | 2048 × 2048 | Enabled (`128`-particle pool) | Selective `UnrealBloomPass` (`threshold: 1.05`) + `OutputPass` |
 
-The cap is combined with the device pixel ratio, so a lower-density display never gets an artificial upscale. Materials, markers, the Racing Line, and indoor lighting remain present at every setting. Quality is saved independently of training records, and unavailable preference storage does not prevent play. Resolution and shadow changes apply immediately; they never modify SimulationSession or driver inputs.
+Barriers (`src/render/barriers.ts`) build seamless spline-mitered Protex HDPE modules aligned to `circuit.samples` with alternating red/white bodies, flush black rubber rub-rails, vertical interlock pins, and outer shock-mount brackets. Track surface shader extensions (`src/render/materials.ts`) render rubbered-in Racing Line groove polish and contraction joints. Lighting (`src/render/scene.ts`, `src/render/venue.ts`) configures `ACESFilmicToneMapping` (`exposure: 1.06`) with cool-white linear overhead LED strip banks in the PMREM IBL (`src/render/environment.ts`) and HDR emissive intensity (`>= 1.35`) restricted to lit start pods, marshal LEDs, high-bay fixtures, and braking/reversing Kart tail LEDs so non-emissive bodywork never blooms.
 
-Barriers use three instanced draw calls for both sides combined (red, white, rubber), replacing one draw call per segment. Hall boxes are batched by five shared materials. Pavement uses a shared 512² color map and 512² bump map; plastic wear uses 256 × 128; signage uses 1024 × 256. No per-lamp shadow maps or screen-space postprocessing are used. One moving shadow region provides local Kart/Barrier contact depth in Balanced and High.
+## Local production evidence — 2026-11-28 (Iteration 6 Integrated)
 
-## Repeatable production sample
+Hardware: Apple M5 Pro (`ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)`). Browser: Chrome `158.0.8127.89`. Viewport: `1920 × 936` CSS pixels, `devicePixelRatio: 2`. Scenario: `tests/browser/recovery.html` with Full Racing Line, Both separated Ghost Karts visible (`Reference Lap` and earned `Personal Best`), active Web Audio, ~4 s warmup, and `600` measured `requestAnimationFrame` frames per view (recorded in `docs/iteration-6-review/integration-separated.json` and `docs/iteration-6-review/final-high-performance.json`):
 
-Run these commands from the repository:
+| Quality | View | Average FPS | Median / p95 / p99 frame interval (ms) | Frames > 25 ms | Scene / Post status |
+| --- | --- | ---: | --- | ---: | --- |
+| Balanced | Chase Cam | 118.26 | 8.30 / 9.10 / 16.60 | 0 | Direct render (`1,480–1,484` draw calls, `~528,996` tris, `1024²` shadows) |
+| Balanced | Helmet Cam | 115.81 | 8.30 / 9.30 / 16.70 | 0 | Direct render (`1,315–1,319` draw calls, `~503,874` tris, `1024²` shadows) |
+| High | Chase Cam | 105.62 | 8.30 / 16.70 / 17.30 | 0 | `EffectComposer` + `UnrealBloomPass` + `OutputPass` (`2048²` shadows, DPR 2)* |
+| High | Helmet Cam | 111.36 | 8.30 / 16.60 / 16.80 | 0 | `EffectComposer` + `UnrealBloomPass` + `OutputPass` (`2048²` shadows, DPR 2)* |
 
-```sh
-npm run build
-npm exec vite build -- --config tests/browser/venue-vite.config.ts
-npm exec vite preview -- --config tests/browser/venue-vite.config.ts
-```
-
-Open `http://127.0.0.1:5196/tests/browser/venue-performance.html`. The final integration harness now uses the documented executable ReferenceReplay tape rather than the old ten-second heuristic driver. Press **Run 12-lap production validation**, keep the tab visible for approximately nine minutes, then download the metrics JSON. It measures warmed full laps in both cameras with Full Racing Line, Both Ghost Karts and activated audio, followed by accumulation comparison through lap 12. See [the integration report](iteration-2-implementation-report.md) for the complete protocol and final evidence. This QA entry point remains separate from the normal application.
-
-## Local production evidence — 2026-10-18
-
-Hardware: MacBook Pro (Mac17,9), Apple M5 Pro CPU/GPU, 48 GB RAM, macOS 27.0.1. Browser: Chrome 155, ANGLE Metal renderer. Viewport: 1920 × 936 CSS pixels; device pixel ratio: 2. Production renderer includes the detailed Kart from ticket #17. Each sample uses the same public-input driving scenario, enabled Racing Line and Ghost Kart, two seconds of warmup, and ten measured seconds. All samples recorded zero Barrier contacts.
-
-These measurements demonstrate this machine's observed behavior, not a guarantee for everyday laptops or the later full-session acceptance run. Near-120 FPS results are largely limited by this display's refresh rate. Small differences between settings are noise, not evidence that a higher setting is cheaper. The independently observed drawing-buffer sizes and shadow configuration establish that Performance reduces rendering work.
-
-Both views were inspected while driving at all three qualities. The indoor shell stays above Chase Cam, road and blue infield remain distinct, Turn markers and start/grid markings remain present, and floor/plastic/metal detail remains legible. Dynamic shadows provide local contact/depth in Balanced and High. Soft tire scuffs replace the original opaque rectangular stamps and follow the detailed Kart's rear-tire spacing. The existing 25 public-session tests, including complete Time Trial timing/records, pass with unchanged simulation code in this ticket.
-
-
-| Quality | View | Effective ratio / buffer | Average FPS | p95 / p99 frame interval (ms) | Frames over 25 ms |
-| --- | --- | --- | ---: | --- | ---: |
-| Performance | Chase Cam | 1 / 1920 × 936 | 119 | 8.5 / 9.7 | 2 |
-| Performance | Helmet Cam | 1 / 1920 × 936 | 120 | 8.4 / 8.6 | 0 |
-| Balanced | Chase Cam | 1.25 / 2400 × 1170 | 117.4 | 8.5 / 16.6 | 2 |
-| Balanced | Helmet Cam | 1.25 / 2400 × 1170 | 120.1 | 8.6 / 9.8 | 0 |
-| High | Chase Cam | 2 / 3840 × 1872 | 120 | 9.3 / 10 | 0 |
-| High | Helmet Cam | 2 / 3840 × 1872 | 118.5 | 8.9 / 10.3 | 2 |
-
-The complete machine-readable results are retained in [venue-performance-2026-10-18.json](venue-performance-2026-10-18.json). Browser console inspection reported no errors during the sample.
+*\*Note: On `High`, `renderer.info.render` resets on each composer pass so `getDiagnostics().calls` (`1`) reflects only the final `OutputPass` quad; scene geometry matches `Balanced` plus the bloom/output passes.*
